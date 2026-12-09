@@ -1,50 +1,61 @@
 import { useState, useEffect } from 'react'
+import { useStore } from 'zustand'
 import { supabase } from '../../lib/supabase'
-import { useAuditoriaStore } from '../../store/auditoriaStore'
-import { useAuthStore } from '../../store/authStore'
 import {
-  calcularNotaProducto,
-  calcularNotaServicio,
+  auditoriaNuevaStore,
+  auditoriaVacia,
+  datosAuditoria,
+  BORRADOR_CALIDAD,
+} from '../../store/auditoriaStore'
+import { useAuthStore } from '../../store/authStore'
+import { useBorrador } from '../../hooks/useBorrador'
+import { borrarBorrador } from '../../lib/borrador'
+import {
   calcularNotaLocal,
   calcularNotaTotal,
   calcularDescuentoRevisionInterna,
+  NOTA_MAX,
   type ObservacionCalculo,
   type ObservacionRI,
   type ConfigRI,
 } from '../../lib/calculo'
 import type {
-  AuMarca, AuLocal, AuConfigSeveridad, AuConfigTiempos, AuConfigRI,
-  AuCombo, AuPlato, Severidad, Area, AspectoRI,
+  AuMarca, AuLocal, AuConfigSeveridad, AuConfigRI,
+  Severidad, AspectoRI, AreaEvidencia,
 } from '../../types'
-import SeccionProducto, {
-  type PlatoConIngredientes,
-  type ComboConSlots,
-  type SlotConOpciones,
-} from '../../components/auditoria/SeccionProducto'
-import SeccionServicio from '../../components/auditoria/SeccionServicio'
 import SeccionLocal from '../../components/auditoria/SeccionLocal'
 import SeccionRevisionInterna from '../../components/auditoria/SeccionRevisionInterna'
 import PanelNotas from '../../components/auditoria/PanelNotas'
+import AvisoBorrador from '../../components/auditoria/AvisoBorrador'
+
+/*
+ * Producto y Servicio están en pausa (dic-2026): las auditorías nuevas solo
+ * califican Local (sobre 20) y Revisión Interna (resta). Se guardan con
+ * nota_producto y nota_servicio en NULL, que es lo que las identifica como
+ * auditorías de solo Local (ver esSoloLocal en lib/calculo.ts).
+ *
+ * Para reactivarlos: recuperar de esta página las secciones de Producto y Servicio
+ * tal como estaban antes de la pausa (`git show 761f464:src/pages/auditor/TrackingPage.tsx`)
+ * y volver a mostrar sus pestañas en ConfiguracionPage.
+ *
+ * Lo que se rellena se guarda como borrador en el dispositivo (useBorrador): no se
+ * pierde al cambiar de sección, al volver de la cámara ni si el teléfono recarga la página.
+ */
 
 const CONFIG_RI_DEFAULT: ConfigRI = { RI_REVISION: 2, RI_ROTULACION: 2, RI_HIGIENE: 3 }
 
-function esAreaPrincipal(area: Area | AspectoRI): area is Area {
-  return area === 'PRODUCTO' || area === 'SERVICIO' || area === 'LOCAL'
-}
+const ASPECTOS_RI: AspectoRI[] = ['RI_REVISION', 'RI_ROTULACION', 'RI_HIGIENE']
 
-type TimeKey = 'entrante' | 'principal' | 'bebida' | 'postre'
-type TimeKeyCholito = 'sandwich' | 'jugos'
-type TimeKeyAll = TimeKey | TimeKeyCholito
-
-const TIEMPOS_DEFAULT: Record<TimeKeyAll, number> = {
-  entrante: 10, principal: 20, bebida: 5, postre: 10, sandwich: 10, jugos: 5,
+function esAspectoRI(area: string): area is AspectoRI {
+  return (ASPECTOS_RI as string[]).includes(area)
 }
 
 interface Grupo { marca: AuMarca; locales: AuLocal[] }
 
 export default function TrackingPage() {
   const { cut } = useAuthStore()
-  const store   = useAuditoriaStore()
+  const store   = useStore(auditoriaNuevaStore)
+  useBorrador(auditoriaNuevaStore, 'calidad', cut, BORRADOR_CALIDAD)
 
   // Master data
   const [marcas,        setMarcas]        = useState<AuMarca[]>([])
@@ -52,19 +63,6 @@ export default function TrackingPage() {
   const [configSev,     setConfigSev]     = useState<AuConfigSeveridad[]>([])
   const [configRI,      setConfigRI]      = useState<ConfigRI>(CONFIG_RI_DEFAULT)
   const [loadingMaster, setLoadingMaster] = useState(true)
-
-  // Platos y combos del local seleccionado
-  const [platos,        setPlatos]        = useState<PlatoConIngredientes[]>([])
-  const [combos,        setCombos]        = useState<ComboConSlots[]>([])
-  const [loadingPlatos, setLoadingPlatos] = useState(false)
-
-  // Tiempos objetivo cargados de au_config_tiempos
-  const [tiemposMax, setTiemposMax] = useState<Record<TimeKeyAll, number>>({ ...TIEMPOS_DEFAULT })
-
-  // Selección del auditor este turno
-  const [platosSeleccionados, setPlatosSeleccionados] = useState<Set<string>>(new Set())
-  const [combosSeleccionados, setCombosSeleccionados] = useState<Set<string>>(new Set())
-  const [slotPlatoElegido,    setSlotPlatoElegido]    = useState<Map<string, string>>(new Map())
 
   // Estado de guardado
   const [guardando,    setGuardando]    = useState(false)
@@ -94,167 +92,14 @@ export default function TrackingPage() {
     load()
   }, [])
 
-  /* ── Carga de platos + combos + tiempos al cambiar local ──────────── */
+  /* ── Reset de estado de guardado al cambiar local ──────────────────── */
+  // Solo al elegir un local: al guardar, el formulario se vacía (local_id pasa a null)
+  // y el aviso «Auditoría guardada» tiene que seguir visible.
   useEffect(() => {
-    if (!store.local_id) { setPlatos([]); setCombos([]); return }
-
-    async function loadPlatos() {
-      setLoadingPlatos(true)
-      const { data: pl } = await supabase
-        .from('au_plato_locales')
-        .select('plato_id')
-        .eq('local_id', store.local_id)
-
-      if (!pl || pl.length === 0) { setPlatos([]); }
-      else {
-        const ids = pl.map(r => r.plato_id)
-        const [{ data: platosData }, { data: ingsData }] = await Promise.all([
-          supabase.from('au_platos').select('*').in('id', ids).eq('activo', true).order('nombre'),
-          supabase.from('au_plato_ingredientes').select('*').in('plato_id', ids).eq('activo', true).order('orden'),
-        ])
-        setPlatos((platosData ?? []).map(p => ({
-          ...p,
-          ingredientes: (ingsData ?? []).filter(i => i.plato_id === p.id),
-        })))
-      }
-
-      const combosResult = await cargarCombos(store.local_id!)
-      setCombos(combosResult)
-      setLoadingPlatos(false)
-    }
-
-    async function loadTiempos() {
-      const { data } = await supabase
-        .from('au_config_tiempos')
-        .select('*')
-        .or(`local_id.is.null,local_id.eq.${store.local_id}`)
-      const rows: AuConfigTiempos[] = data ?? []
-      const merged = { ...TIEMPOS_DEFAULT }
-      const tipoMap: Record<string, TimeKeyAll> = {
-        ENTRANTE: 'entrante', PRINCIPAL: 'principal', BEBIDA: 'bebida', POSTRE: 'postre',
-        SANDWICH: 'sandwich', JUGOS: 'jugos',
-      }
-      rows.filter(r => r.local_id === null).forEach(r => { const k = tipoMap[r.tipo]; if (k) merged[k] = r.max_min })
-      rows.filter(r => r.local_id === store.local_id).forEach(r => { const k = tipoMap[r.tipo]; if (k) merged[k] = r.max_min })
-      setTiemposMax(merged)
-    }
-
-    loadPlatos()
-    loadTiempos()
-  }, [store.local_id])
-
-  async function cargarCombos(lid: string): Promise<ComboConSlots[]> {
-    const { data: cl } = await supabase.from('au_combo_locales').select('combo_id').eq('local_id', lid)
-    if (!cl || cl.length === 0) return []
-
-    const comboIds = cl.map((r: { combo_id: string }) => r.combo_id)
-    const [{ data: combosData }, { data: slotsData }] = await Promise.all([
-      supabase.from('au_combos').select('*').in('id', comboIds).eq('activo', true).order('nombre'),
-      supabase.from('au_combo_slots').select('*').in('combo_id', comboIds).order('orden'),
-    ])
-    const slotIds = (slotsData ?? []).map((s: { id: string }) => s.id)
-    let opcionesData: { slot_id: string; plato_id: string }[] = []
-    if (slotIds.length > 0) {
-      const { data: op } = await supabase.from('au_combo_slot_opciones').select('slot_id, plato_id').in('slot_id', slotIds)
-      opcionesData = op ?? []
-    }
-    const platoIds = [...new Set(opcionesData.map(o => o.plato_id))]
-    let platosCat: PlatoConIngredientes[] = []
-    if (platoIds.length > 0) {
-      const [{ data: pd }, { data: id }] = await Promise.all([
-        supabase.from('au_platos').select('*').in('id', platoIds).eq('activo', true),
-        supabase.from('au_plato_ingredientes').select('*').in('plato_id', platoIds).eq('activo', true).order('orden'),
-      ])
-      platosCat = (pd ?? []).map((p: AuPlato) => ({ ...p, ingredientes: (id ?? []).filter((i: { plato_id: string }) => i.plato_id === p.id) }))
-    }
-    return (combosData ?? []).map((c: AuCombo) => ({
-      ...c,
-      slots: (slotsData ?? [])
-        .filter((s: { combo_id: string }) => s.combo_id === c.id)
-        .map((s: { id: string; nombre: string; orden: number; combo_id: string }) => ({
-          ...s,
-          opciones: opcionesData.filter(o => o.slot_id === s.id).map(o => platosCat.find(p => p.id === o.plato_id)).filter(Boolean) as PlatoConIngredientes[],
-        })),
-    }))
-  }
-
-  /* ── Reset de selección al cambiar local ───────────────────────────── */
-  useEffect(() => {
-    setPlatosSeleccionados(new Set())
-    setCombosSeleccionados(new Set())
-    setSlotPlatoElegido(new Map())
-    store.setProductoItems([])
+    if (!store.local_id) return
     setGuardadoOk(false)
     setErrorGuardar(null)
-  // Solo cuando cambia el local
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [store.local_id])
-
-  /* ── Toggle plato suelto ────────────────────────────────────────────── */
-  function handleTogglePlato(platoId: string, plato: PlatoConIngredientes) {
-    const next = new Set(platosSeleccionados)
-    if (next.has(platoId)) {
-      next.delete(platoId)
-      // Solo eliminar ítems de este plato suelto (no los de combos que lo usen)
-      store.setProductoItems(store.productoItems.filter(i => !(i.plato_id === platoId && !i.slot_nombre)))
-    } else {
-      next.add(platoId)
-      const nuevos = plato.ingredientes
-        .filter(ing => ing.activo)
-        .map(ing => ({
-          plato_id:           plato.id,
-          plato_nombre:       plato.nombre,
-          ingrediente_nombre: ing.nombre,
-          contiene:           false,
-        }))
-      store.setProductoItems([...store.productoItems, ...nuevos])
-    }
-    setPlatosSeleccionados(next)
-  }
-
-  /* ── Toggle combo ───────────────────────────────────────────────────── */
-  function handleToggleCombo(comboId: string, combo: ComboConSlots) {
-    const next = new Set(combosSeleccionados)
-    if (next.has(comboId)) {
-      next.delete(comboId)
-      store.setProductoItems(store.productoItems.filter(i => i.combo_nombre !== combo.nombre))
-      const nextSpe = new Map(slotPlatoElegido)
-      combo.slots.forEach(s => nextSpe.delete(s.id))
-      setSlotPlatoElegido(nextSpe)
-    } else {
-      next.add(comboId)
-    }
-    setCombosSeleccionados(next)
-  }
-
-  /* ── Elegir plato en slot de combo ─────────────────────────────────── */
-  function handleElegirPlatoEnSlot(slotId: string, platoId: string | null, combo: ComboConSlots, slot: SlotConOpciones) {
-    // Quitar ítems anteriores de este slot
-    store.setProductoItems(
-      store.productoItems.filter(i => !(i.combo_nombre === combo.nombre && i.slot_nombre === slot.nombre))
-    )
-    const nextSpe = new Map(slotPlatoElegido)
-    if (platoId === null) {
-      nextSpe.delete(slotId)
-    } else {
-      nextSpe.set(slotId, platoId)
-      const plato = slot.opciones.find(p => p.id === platoId)
-      if (plato) {
-        const nuevos = plato.ingredientes
-          .filter(ing => ing.activo)
-          .map(ing => ({
-            plato_id:           plato.id,
-            plato_nombre:       plato.nombre,
-            ingrediente_nombre: ing.nombre,
-            contiene:           false,
-            combo_nombre:       combo.nombre,
-            slot_nombre:        slot.nombre,
-          }))
-        store.setProductoItems([...store.productoItems, ...nuevos])
-      }
-    }
-    setSlotPlatoElegido(nextSpe)
-  }
 
   /* ── Config de severidad → mapa ─────────────────────────────────────── */
   const cfgMap = (() => {
@@ -263,24 +108,20 @@ export default function TrackingPage() {
     return m as Record<Severidad, number>
   })()
 
-  /* ── Observaciones: separar áreas 1-3 de los aspectos de Revisión Interna ── */
-  const obsPrincipales: ObservacionCalculo[] = store.observaciones
-    .filter(o => esAreaPrincipal(o.area))
-    .map(o => ({ area: o.area as Area, severidad: o.severidad, extrema_modo: o.extrema_modo }))
-  const obsRI: ObservacionRI[] = store.observaciones
-    .filter(o => !esAreaPrincipal(o.area))
+  /* ── Observaciones: solo Local y los aspectos de Revisión Interna ───── */
+  // (Producto y Servicio en pausa: si hubiera alguna de esas áreas, no se guarda)
+  const observacionesVigentes = store.observaciones.filter(o => o.area === 'LOCAL' || esAspectoRI(o.area))
+  const obsLocal: ObservacionCalculo[] = observacionesVigentes
+    .filter(o => o.area === 'LOCAL')
+    .map(o => ({ area: 'LOCAL' as const, severidad: o.severidad, extrema_modo: o.extrema_modo }))
+  const obsRI: ObservacionRI[] = observacionesVigentes
+    .filter(o => esAspectoRI(o.area))
     .map(o => ({ aspecto: o.area as AspectoRI, severidad: o.severidad }))
 
-  /* ── Marca del local seleccionado (Cholito habilita tiempos extra) ──── */
-  const localSeleccionado = locales.find(l => l.id === store.local_id)
-  const esCholito = localSeleccionado?.marca_id === 'cholito'
-
   /* ── Notas en vivo ──────────────────────────────────────────────────── */
-  const notaP = calcularNotaProducto(store.productoItems, obsPrincipales, cfgMap)
-  const notaS = calcularNotaServicio(store.servicio,      obsPrincipales, cfgMap)
-  const notaL = calcularNotaLocal(store.localChecklist,   obsPrincipales, cfgMap)
+  const notaL = calcularNotaLocal(store.localChecklist, obsLocal, cfgMap, NOTA_MAX)
   const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap)
-  const notaT = calcularNotaTotal(notaP, notaS, notaL, descuentoRI)
+  const notaT = calcularNotaTotal(null, null, notaL, descuentoRI)
 
   /* ── Guardar ────────────────────────────────────────────────────────── */
   async function handleGuardar() {
@@ -289,21 +130,21 @@ export default function TrackingPage() {
     setErrorGuardar(null)
 
     try {
-      // 1. Cabecera
+      // 1. Cabecera — Producto y Servicio en pausa: notas en NULL
       const { data: cab, error: e1 } = await supabase
         .from('au_auditorias')
         .insert({
           local_id:             store.local_id,
           auditor_cut:          cut,
           fecha:                store.fecha,
-          mesero_nombre:        store.mesero_nombre || null,
-          nota_producto:        +notaP.toFixed(2),
-          nota_servicio:        +notaS.toFixed(2),
+          mesero_nombre:        null,
+          nota_producto:        null,
+          nota_servicio:        null,
           nota_local:           +notaL.toFixed(2),
           nota_total:           +notaT.toFixed(2),
-          oportunidad_producto: store.oportunidad_producto || null,
-          oportunidad_servicio: store.oportunidad_servicio || null,
-          oportunidad_local:    store.oportunidad_local    || null,
+          oportunidad_producto: null,
+          oportunidad_servicio: null,
+          oportunidad_local:    store.oportunidad_local || null,
           ri_revision_conforme:     store.riConforme.RI_REVISION,
           ri_rotulacion_conforme:   store.riConforme.RI_ROTULACION,
           ri_higiene_conforme:      store.riConforme.RI_HIGIENE,
@@ -318,41 +159,16 @@ export default function TrackingPage() {
       if (e1 || !cab) throw e1 ?? new Error('Sin ID de auditoría')
       const aid = cab.id
 
-      // 2. Producto items (batch)
-      if (store.productoItems.length > 0) {
-        const { error: e2 } = await supabase.from('au_auditoria_producto_items').insert(
-          store.productoItems.map(i => ({
-            auditoria_id:       aid,
-            plato_id:           i.plato_id,
-            plato_nombre:       i.plato_nombre,
-            ingrediente_nombre: i.ingrediente_nombre,
-            cumple:             !!i.contiene,
-            contiene:           !!i.contiene,
-            limpieza:           false,
-            peso_adecuado:      false,
-            combo_nombre:       i.combo_nombre ?? null,
-            slot_nombre:        i.slot_nombre  ?? null,
-          }))
-        )
-        if (e2) throw e2
-      }
-
-      // 3. Servicio
-      const { error: e3 } = await supabase.from('au_auditoria_servicio').insert({
-        auditoria_id: aid, ...store.servicio,
-      })
-      if (e3) throw e3
-
-      // 4. Local checklist
-      const { error: e4 } = await supabase.from('au_auditoria_local').insert({
+      // 2. Local checklist
+      const { error: e2 } = await supabase.from('au_auditoria_local').insert({
         auditoria_id: aid, ...store.localChecklist,
       })
-      if (e4) throw e4
+      if (e2) throw e2
 
-      // 5. Observaciones (batch) — incluye áreas 1-3 y aspectos de Revisión Interna
-      if (store.observaciones.length > 0) {
-        const { error: e5 } = await supabase.from('au_observaciones').insert(
-          store.observaciones.map(o => ({
+      // 3. Observaciones (batch) — Local y aspectos de Revisión Interna
+      if (observacionesVigentes.length > 0) {
+        const { error: e3 } = await supabase.from('au_observaciones').insert(
+          observacionesVigentes.map(o => ({
             auditoria_id: aid,
             area:         o.area,
             texto:        o.texto,
@@ -360,23 +176,21 @@ export default function TrackingPage() {
             extrema_modo: o.extrema_modo ?? null,
           }))
         )
-        if (e5) throw e5
+        if (e3) throw e3
       }
 
-      // 6. Evidencias (batch) — incluye Revisión Interna
-      const AREAS_EVIDENCIA: (Area | 'REVISION_INTERNA')[] = ['PRODUCTO', 'SERVICIO', 'LOCAL', 'REVISION_INTERNA']
+      // 4. Evidencias (batch) — Local y Revisión Interna
+      const AREAS_EVIDENCIA: AreaEvidencia[] = ['LOCAL', 'REVISION_INTERNA']
       const evidRows = AREAS_EVIDENCIA.flatMap(area =>
         store.evidencias[area].map(ev => ({ auditoria_id: aid, area, url: ev.url, etiqueta: ev.etiqueta ?? null }))
       )
       if (evidRows.length > 0) {
-        const { error: e6 } = await supabase.from('au_evidencias').insert(evidRows)
-        if (e6) throw e6
+        const { error: e4 } = await supabase.from('au_evidencias').insert(evidRows)
+        if (e4) throw e4
       }
 
       store.reset()
-      setPlatosSeleccionados(new Set())
-      setCombosSeleccionados(new Set())
-      setSlotPlatoElegido(new Map())
+      borrarBorrador('calidad', cut)
       setGuardadoOk(true)
 
     } catch (err) {
@@ -385,6 +199,20 @@ export default function TrackingPage() {
     } finally {
       setGuardando(false)
     }
+  }
+
+  /* ── Descartar el borrador: fotos ya subidas incluidas ─────────────── */
+  async function descartarBorrador() {
+    // Las fotos del borrador ya están en el bucket, pero ninguna auditoría guardada las usa.
+    const paths = Object.values(auditoriaNuevaStore.getState().evidencias).flat().map(e => e.path)
+    if (paths.length > 0) {
+      const { error } = await supabase.storage.from('au-evidencias').remove(paths)
+      if (error) console.error('No se pudieron borrar las fotos del borrador', error)
+    }
+    auditoriaNuevaStore.getState().reset()
+    if (cut) borrarBorrador('calidad', cut)
+    setGuardadoOk(false)
+    setErrorGuardar(null)
   }
 
   /* ── Grupos para el selector ────────────────────────────────────────── */
@@ -428,6 +256,12 @@ export default function TrackingPage() {
           Nueva auditoría
         </h2>
         <p className="text-sm text-navy/40 mt-0.5 capitalize">{fechaLabel}</p>
+        {!auditoriaVacia(datosAuditoria(store)) && (
+          <AvisoBorrador
+            onDescartar={descartarBorrador}
+            mensaje="Se borrará todo lo que has rellenado en esta auditoría, fotos incluidas. No se puede deshacer."
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_272px] gap-6 items-start">
@@ -478,34 +312,15 @@ export default function TrackingPage() {
           </div>
 
           {/* Secciones — solo visibles si hay local */}
-          {!store.local_id && (
+          {!store.local_id ? (
             <div className="rounded-2xl border-2 border-dashed border-navy/15 p-10 text-center">
               <p className="text-navy/30 text-sm">Selecciona un local para comenzar la auditoría.</p>
             </div>
-          )}
-
-          {store.local_id && (
-            loadingPlatos ? (
-              <div className="flex items-center justify-center h-40">
-                <div className="animate-spin w-6 h-6 rounded-full border-4 border-naranja border-t-transparent" />
-              </div>
-            ) : (
-              <>
-                <SeccionProducto
-                  platos={platos}
-                  platosSeleccionados={platosSeleccionados}
-                  onTogglePlato={handleTogglePlato}
-                  combos={combos}
-                  combosSeleccionados={combosSeleccionados}
-                  onToggleCombo={handleToggleCombo}
-                  slotPlatoElegido={slotPlatoElegido}
-                  onElegirPlatoEnSlot={handleElegirPlatoEnSlot}
-                />
-                <SeccionServicio tiemposMax={tiemposMax} esCholito={esCholito} />
-                <SeccionLocal />
-                <SeccionRevisionInterna />
-              </>
-            )
+          ) : (
+            <>
+              <SeccionLocal />
+              <SeccionRevisionInterna />
+            </>
           )}
 
           {errorGuardar && (
@@ -521,8 +336,8 @@ export default function TrackingPage() {
 
         {/* ── Columna derecha: panel de notas ──────────────────────── */}
         <PanelNotas
-          notaP={notaP}
-          notaS={notaS}
+          notaP={null}
+          notaS={null}
           notaL={notaL}
           descuentoRI={descuentoRI}
           notaT={notaT}

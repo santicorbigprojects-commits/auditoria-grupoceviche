@@ -1,6 +1,34 @@
 import type { Area, Severidad, ExtremaModo, AspectoRI } from '../types'
 
-const AREA_MAX = 20 / 3  // 6.6̄ puntos por área
+/** Nota máxima de una auditoría de calidad. */
+export const NOTA_MAX = 20
+
+/** Modelo anterior (Producto + Servicio + Local): 6.6̄ puntos por área. */
+export const AREA_MAX = NOTA_MAX / 3
+
+/* ══════════════════════════════════════════════════════════════════════════
+   Producto y Servicio en pausa (dic-2026)
+
+   Las auditorías nuevas solo califican Local, que pasa a valer los 20 puntos;
+   las observaciones y la Revisión Interna restan lo mismo que antes.
+   Una auditoría es del modelo nuevo si se guardó sin nota de Producto ni de
+   Servicio (ambas NULL). Las anteriores conservan su nota y, si se editan,
+   se recalculan con el modelo de tres áreas.
+
+   Para reactivarlos: recuperar en TrackingPage las secciones de Producto y
+   Servicio (`git show 761f464:src/pages/auditor/TrackingPage.tsx`) y volver a
+   mostrar sus pestañas en ConfiguracionPage. Las auditorías guardadas en la
+   pausa seguirán siendo de solo Local.
+══════════════════════════════════════════════════════════════════════════ */
+
+export function esSoloLocal(a: { nota_producto: number | null; nota_servicio: number | null }): boolean {
+  return a.nota_producto == null && a.nota_servicio == null
+}
+
+/** Puntos máximos de Local según el modelo de la auditoría. */
+export function maxLocal(soloLocal: boolean): number {
+  return soloLocal ? NOTA_MAX : AREA_MAX
+}
 
 export interface ItemProducto {
   contiene: boolean
@@ -159,13 +187,15 @@ const LOCAL_CAMPOS: (keyof ItemLocal)[] = [
   'cart_actualizada', 'cart_completa', 'limp_sala', 'limp_banos', 'limp_barras', 'limp_cocina',
 ]  // 6 ítems
 
+/** `max`: AREA_MAX en auditorías anteriores, NOTA_MAX en las de solo Local (ver maxLocal). */
 export function calcularNotaLocal(
   local:  Partial<ItemLocal>,
   obs:    ObservacionCalculo[],
   config: ConfigSeveridad = DEFAULT_CONFIG,
+  max:    number = AREA_MAX,
 ): number {
   const trues = LOCAL_CAMPOS.filter(k => local[k] === true).length
-  const base  = (trues / 6) * AREA_MAX
+  const base  = (trues / 6) * max
   return aplicarDescuentosArea(base, obs, 'LOCAL', config)
 }
 
@@ -225,14 +255,16 @@ export function calcularDescuentoRevisionInterna(
    total = max(0, (nota_producto + nota_servicio + nota_local) - descuento_ri)
    (nota_producto/servicio/local ya incluyen sus propios descuentos y el
    posible 50% de reducción por área.)
+   En auditorías de solo Local, Producto y Servicio llegan como null:
+   total = max(0, nota_local - descuento_ri).
 ══════════════════════════════════════════════════════════════════════════ */
 
 export function calcularNotaTotal(
-  notaProducto: number,
-  notaServicio: number,
+  notaProducto: number | null,
+  notaServicio: number | null,
   notaLocal:    number,
   descuentoRI:  number = 0,
 ): number {
-  const total = Math.max(0, notaProducto + notaServicio + notaLocal - descuentoRI)
+  const total = Math.max(0, (notaProducto ?? 0) + (notaServicio ?? 0) + notaLocal - descuentoRI)
   return Math.round(total * 100) / 100
 }

@@ -1,4 +1,4 @@
-import { create } from 'zustand'
+import { createStore, type StoreApi } from 'zustand'
 import type { EstadoPunto } from '../types'
 
 export interface PersonaDraft {
@@ -12,11 +12,14 @@ export interface RespuestaDraft {
   personas: PersonaDraft[]
 }
 
-interface SeguridadAlimentariaState {
+/** Los datos del formulario: lo que se guarda en el borrador del dispositivo. */
+export interface SeguridadAlimentariaDatos {
   local_id:   string | null
   fecha:      string
   respuestas: Record<string, RespuestaDraft>   // key = puntoKey (único en todo el catálogo)
+}
 
+interface SeguridadAlimentariaAcciones {
   setLocalId:    (id: string) => void
   setFecha:      (fecha: string) => void
   setEstado:     (puntoKey: string, estado: EstadoPunto) => void
@@ -26,57 +29,76 @@ interface SeguridadAlimentariaState {
   loadFromDB: (data: { local_id: string; fecha: string; respuestas: Record<string, RespuestaDraft> }) => void
 }
 
+export type SeguridadAlimentariaState = SeguridadAlimentariaDatos & SeguridadAlimentariaAcciones
+
 const hoy = () => new Date().toISOString().slice(0, 10)
 
 function respuestaVacia(): RespuestaDraft {
   return { estado: null, personas: [] }
 }
 
-export const useSeguridadAlimentariaStore = create<SeguridadAlimentariaState>()((set) => ({
-  local_id:   null,
-  fecha:      hoy(),
-  respuestas: {},
+/** Formulario vacío, con la fecha de hoy. */
+export function seguridadInicial(): SeguridadAlimentariaDatos {
+  return { local_id: null, fecha: hoy(), respuestas: {} }
+}
 
-  setLocalId: (id)    => set({ local_id: id }),
-  setFecha:   (fecha) => set({ fecha }),
+/** Para useBorrador. La fecha no cuenta para decidir si está vacío. */
+export const BORRADOR_SEGURIDAD = {
+  datos:     (s: SeguridadAlimentariaDatos): SeguridadAlimentariaDatos =>
+    ({ local_id: s.local_id, fecha: s.fecha, respuestas: s.respuestas }),
+  estaVacio: (d: SeguridadAlimentariaDatos) => !d.local_id && Object.keys(d.respuestas).length === 0,
+  vacio:     seguridadInicial,
+}
 
-  // Al marcar un estado distinto de NO_CUMPLE se descartan las personas ya registradas
-  // (solo tienen sentido cuando el punto no cumple).
-  setEstado: (puntoKey, estado) =>
-    set((s) => ({
-      respuestas: {
-        ...s.respuestas,
-        [puntoKey]: {
-          estado,
-          personas: estado === 'NO_CUMPLE' ? (s.respuestas[puntoKey]?.personas ?? []) : [],
-        },
-      },
-    })),
+/** Store de una evaluación de Seguridad Alimentaria: uno para la nueva y otro por cada edición. */
+export function crearSeguridadAlimentariaStore(): StoreApi<SeguridadAlimentariaState> {
+  return createStore<SeguridadAlimentariaState>()((set) => ({
+    ...seguridadInicial(),
 
-  addPersona: (puntoKey, nombre, accesorio) =>
-    set((s) => {
-      const actual = s.respuestas[puntoKey] ?? respuestaVacia()
-      return {
+    setLocalId: (id)    => set({ local_id: id }),
+    setFecha:   (fecha) => set({ fecha }),
+
+    // Al marcar un estado distinto de NO_CUMPLE se descartan las personas ya registradas
+    // (solo tienen sentido cuando el punto no cumple).
+    setEstado: (puntoKey, estado) =>
+      set((s) => ({
         respuestas: {
           ...s.respuestas,
-          [puntoKey]: { ...actual, personas: [...actual.personas, { id: crypto.randomUUID(), nombre, accesorio }] },
+          [puntoKey]: {
+            estado,
+            personas: estado === 'NO_CUMPLE' ? (s.respuestas[puntoKey]?.personas ?? []) : [],
+          },
         },
-      }
-    }),
+      })),
 
-  removePersona: (puntoKey, personaId) =>
-    set((s) => {
-      const actual = s.respuestas[puntoKey]
-      if (!actual) return s
-      return {
-        respuestas: {
-          ...s.respuestas,
-          [puntoKey]: { ...actual, personas: actual.personas.filter((p) => p.id !== personaId) },
-        },
-      }
-    }),
+    addPersona: (puntoKey, nombre, accesorio) =>
+      set((s) => {
+        const actual = s.respuestas[puntoKey] ?? respuestaVacia()
+        return {
+          respuestas: {
+            ...s.respuestas,
+            [puntoKey]: { ...actual, personas: [...actual.personas, { id: crypto.randomUUID(), nombre, accesorio }] },
+          },
+        }
+      }),
 
-  reset: () => set({ local_id: null, fecha: hoy(), respuestas: {} }),
+    removePersona: (puntoKey, personaId) =>
+      set((s) => {
+        const actual = s.respuestas[puntoKey]
+        if (!actual) return s
+        return {
+          respuestas: {
+            ...s.respuestas,
+            [puntoKey]: { ...actual, personas: actual.personas.filter((p) => p.id !== personaId) },
+          },
+        }
+      }),
 
-  loadFromDB: (data) => set(data),
-}))
+    reset: () => set(seguridadInicial()),
+
+    loadFromDB: (data) => set(data),
+  }))
+}
+
+/** Store de la evaluación nueva: se guarda como borrador en el dispositivo. */
+export const seguridadNuevaStore = crearSeguridadAlimentariaStore()

@@ -1,24 +1,25 @@
 import { useState } from 'react'
-import GestionPlatos    from '../../components/config/GestionPlatos'
-import GestionCombos    from '../../components/config/GestionCombos'
 import ConfigSeveridad  from '../../components/config/ConfigSeveridad'
 import ConfigSeveridadObrador from '../../components/config/ConfigSeveridadObrador'
-import ConfigTiempos    from '../../components/config/ConfigTiempos'
 import ConfigRI         from '../../components/config/ConfigRI'
 
-type Tab = 'platos' | 'combos' | 'severidad' | 'tiempos' | 'revision_interna' | 'severidad_obrador'
+/*
+ * Producto y Servicio están en pausa (dic-2026): se ocultan sus pestañas
+ * (Platos, Combos y Tiempos objetivo). Los componentes GestionPlatos,
+ * GestionCombos y ConfigTiempos y sus datos se conservan; para reactivarlos
+ * basta con volver a añadir las pestañas (y las secciones en TrackingPage,
+ * ver lib/calculo.ts).
+ */
+type Tab = 'severidad' | 'revision_interna' | 'severidad_obrador'
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'platos',            label: 'Platos'             },
-  { key: 'combos',            label: 'Combos'             },
   { key: 'severidad',         label: 'Pesos de severidad' },
-  { key: 'tiempos',           label: 'Tiempos objetivo'   },
   { key: 'revision_interna',  label: 'Revisión Interna'   },
   { key: 'severidad_obrador', label: 'Severidad Obrador'  },
 ]
 
 export default function ConfiguracionPage() {
-  const [tab, setTab] = useState<Tab>('platos')
+  const [tab, setTab] = useState<Tab>('severidad')
 
   return (
     <div className="p-6 max-w-5xl mx-auto">
@@ -47,8 +48,6 @@ export default function ConfiguracionPage() {
       </div>
 
       {/* Contenido */}
-      {tab === 'platos'    && <GestionPlatos />}
-      {tab === 'combos'    && <GestionCombos />}
       {tab === 'severidad' && (
         <div className="bg-white rounded-2xl border border-navy/10 shadow-sm p-6">
           <h3 className="text-base font-bold text-navy mb-1" style={{ fontFamily: 'Poppins, sans-serif' }}>
@@ -57,7 +56,6 @@ export default function ConfiguracionPage() {
           <ConfigSeveridad />
         </div>
       )}
-      {tab === 'tiempos' && <ConfigTiempos />}
       {tab === 'revision_interna' && (
         <div className="bg-white rounded-2xl border border-navy/10 shadow-sm p-6">
           <h3 className="text-base font-bold text-navy mb-1" style={{ fontFamily: 'Poppins, sans-serif' }}>

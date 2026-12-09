@@ -1,12 +1,20 @@
-import { useState } from 'react'
 import TrackingPage from './TrackingPage'
 import SeguridadAlimentariaPage from './SeguridadAlimentariaPage'
 import AuditoriaObradorPage from './AuditoriaObradorPage'
+import { useAuthStore } from '../../store/authStore'
+import { useEstadoRecordado } from '../../hooks/useEstadoRecordado'
+import { hayBorrador, type TipoBorrador } from '../../lib/borrador'
 
-type Tipo = 'calidad' | 'seguridad' | 'obrador' | null
+type Tipo = TipoBorrador | null
+
+const TIPOS: TipoBorrador[] = ['calidad', 'seguridad', 'obrador']
+const esTipo = (valor: string) => (TIPOS as string[]).includes(valor)
 
 export default function NuevaAuditoriaPage() {
-  const [tipo, setTipo] = useState<Tipo>(null)
+  const cut = useAuthStore(s => s.cut)
+  // El tipo elegido se recuerda en esta pestaña, igual que la sección en AuditorPage.
+  const [tipo, setTipo] = useEstadoRecordado<Tipo>(`au-nueva-tipo:${cut ?? ''}`, null, esTipo)
+  const conBorrador = (t: TipoBorrador) => !!cut && hayBorrador(t, cut)
 
   if (tipo) {
     return (
@@ -37,20 +45,23 @@ export default function NuevaAuditoriaPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
         <TipoCard
           titulo="Auditoría de calidad"
-          descripcion="Producto, servicio, local y revisión interna. Nota numérica sobre 20."
+          descripcion="Local y revisión interna. Nota numérica sobre 20."
           icon={<IconCalidad />}
+          borrador={conBorrador('calidad')}
           onClick={() => setTipo('calidad')}
         />
         <TipoCard
           titulo="Evaluación de Seguridad Alimentaria"
           descripcion="Higiene, APPCC y buenas prácticas. Resultado cualitativo por semáforo."
           icon={<IconSeguridad />}
+          borrador={conBorrador('seguridad')}
           onClick={() => setTipo('seguridad')}
         />
         <TipoCard
           titulo="Auditoría de Obrador"
           descripcion="Plancha/Salsa, Pastelería o Panadería. 5 aspectos con pesos, nota sobre 20."
           icon={<IconObrador />}
+          borrador={conBorrador('obrador')}
           onClick={() => setTipo('obrador')}
         />
       </div>
@@ -59,8 +70,8 @@ export default function NuevaAuditoriaPage() {
 }
 
 function TipoCard({
-  titulo, descripcion, icon, onClick,
-}: { titulo: string; descripcion: string; icon: React.ReactNode; onClick: () => void }) {
+  titulo, descripcion, icon, borrador, onClick,
+}: { titulo: string; descripcion: string; icon: React.ReactNode; borrador: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -68,9 +79,19 @@ function TipoCard({
       className="text-left bg-white rounded-2xl border-2 border-navy/10 p-6 hover:border-naranja hover:shadow-lg
                  hover:shadow-naranja/10 transition-all group"
     >
-      <div className="w-12 h-12 rounded-xl bg-naranja/10 text-naranja flex items-center justify-center mb-4
-                      group-hover:bg-naranja group-hover:text-white transition-colors">
-        {icon}
+      {/* Si la tarjeta es estrecha (móvil), la marca de borrador pasa debajo del icono */}
+      <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
+        <div className="w-12 h-12 flex-shrink-0 rounded-xl bg-naranja/10 text-naranja flex items-center justify-center
+                        group-hover:bg-naranja group-hover:text-white transition-colors">
+          {icon}
+        </div>
+        {borrador && (
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold leading-tight px-2.5 py-1
+                           rounded-full bg-ambar/15 text-ambar">
+            <span className="w-1.5 h-1.5 flex-shrink-0 rounded-full bg-ambar" aria-hidden="true" />
+            Borrador sin guardar
+          </span>
+        )}
       </div>
       <h3 className="text-base font-bold text-navy mb-1.5" style={{ fontFamily: 'Poppins, sans-serif' }}>
         {titulo}

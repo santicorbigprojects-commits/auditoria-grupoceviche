@@ -1,8 +1,11 @@
 // Panel lateral con notas en vivo. Recibe valores ya calculados desde TrackingPage.
+import { AREA_MAX, esSoloLocal, maxLocal } from '../../lib/calculo'
 
 interface Props {
-  notaP:       number
-  notaS:       number
+  /** null = Producto en pausa (auditoría de solo Local). */
+  notaP:       number | null
+  /** null = Servicio en pausa (auditoría de solo Local). */
+  notaS:       number | null
   notaL:       number
   descuentoRI?: number
   notaT:       number
@@ -12,12 +15,12 @@ interface Props {
   canGuardar:  boolean
 }
 
-const AREA_MAX = 20 / 3   // 6.6̄
-
 export default function PanelNotas({
   notaP, notaS, notaL, descuentoRI = 0, notaT,
   onGuardar, guardando, guardadoOk, canGuardar,
 }: Props) {
+  const soloLocal = esSoloLocal({ nota_producto: notaP, nota_servicio: notaS })
+
   return (
     <div className="bg-white rounded-2xl shadow-lg shadow-navy/10 border border-navy/10 p-5 sticky top-6">
       <h3 className="text-xs font-bold text-navy/40 uppercase tracking-wide mb-4">
@@ -26,9 +29,9 @@ export default function PanelNotas({
 
       {/* Notas por área */}
       <div className="space-y-3 mb-5">
-        <FilaNota label="Producto" valor={notaP} max={AREA_MAX} />
-        <FilaNota label="Servicio" valor={notaS} max={AREA_MAX} />
-        <FilaNota label="Local"    valor={notaL} max={AREA_MAX} />
+        {notaP !== null && <FilaNota label="Producto" valor={notaP} max={AREA_MAX} />}
+        {notaS !== null && <FilaNota label="Servicio" valor={notaS} max={AREA_MAX} />}
+        <FilaNota label="Local" valor={notaL} max={maxLocal(soloLocal)} />
         {descuentoRI > 0 && (
           <div className="flex items-center justify-between">
             <span className="text-xs text-navy/60">Revisión Interna</span>

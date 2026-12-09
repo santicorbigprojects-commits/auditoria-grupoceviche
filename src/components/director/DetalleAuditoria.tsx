@@ -17,6 +17,9 @@ import type {
 import {
   calcularDescuentoRevisionInternaPorAspecto,
   huboReduccion50PorExtrema,
+  esSoloLocal,
+  maxLocal,
+  AREA_MAX,
   type ObservacionCalculo,
   type ObservacionRI,
   type ConfigRI,
@@ -159,6 +162,9 @@ export default function DetalleAuditoria({ auditoria, localNombre, obs, onClose 
 
   const total = auditoria.nota_total ?? 0
   const col   = semColor(total)
+  // Auditorías hechas con Producto y Servicio en pausa: solo Local, sobre 20
+  const soloLocal = esSoloLocal(auditoria)
+  const localMax  = maxLocal(soloLocal)
 
   // Platos sueltos: combo_nombre es null
   const sueltoGroups = items
@@ -255,10 +261,10 @@ export default function DetalleAuditoria({ auditoria, localNombre, obs, onClose 
               </div>
 
               {/* Notas resumen */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <NotaCard label="Producto" valor={auditoria.nota_producto} max={20 / 3} />
-                <NotaCard label="Servicio" valor={auditoria.nota_servicio} max={20 / 3} />
-                <NotaCard label="Local"    valor={auditoria.nota_local}    max={20 / 3} />
+              <div className={`grid gap-2 ${soloLocal ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}>
+                {!soloLocal && <NotaCard label="Producto" valor={auditoria.nota_producto} max={AREA_MAX} />}
+                {!soloLocal && <NotaCard label="Servicio" valor={auditoria.nota_servicio} max={AREA_MAX} />}
+                <NotaCard label="Local" valor={auditoria.nota_local} max={localMax} />
                 <div className={`rounded-xl p-3 text-center ${col.badge}`}>
                   <p className="text-[10px] font-bold uppercase tracking-wide opacity-70 mb-0.5">Total</p>
                   <p className="text-2xl font-bold tabular-nums">{total.toFixed(2)}</p>
@@ -278,119 +284,123 @@ export default function DetalleAuditoria({ auditoria, localNombre, obs, onClose 
             ) : (
               <div className="p-6 space-y-4">
 
-                {/* ── PRODUCTO ─────────────────────────────────────── */}
-                <Seccion titulo="Producto" dot="bg-naranja" borde="border-naranja/30" fondo="bg-naranja/5">
-                  {items.length === 0 ? (
-                    <p className="text-sm text-navy/40 italic mb-4">No se evaluaron platos en esta auditoría.</p>
-                  ) : (
-                    <div className="space-y-4 mb-4">
-                      {/* Platos sueltos */}
-                      {Object.entries(sueltoGroups).map(([pid, g]) => (
-                        <div key={pid}>
-                          <p className="text-sm font-semibold text-navy mb-2">{g.nombre}</p>
-                          <div className="space-y-1.5">
-                            {g.rows.map((item, idx) => (
-                              <CheckRow key={idx} label={item.ingrediente_nombre} val={item.contiene} />
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-
-                      {/* Combos */}
-                      {[...comboGroups.entries()].map(([comboNombre, slots]) => (
-                        <div key={comboNombre} className="rounded-2xl border-2 border-ambar/25 bg-ambar/5 p-4">
-                          <div className="flex items-center gap-2 mb-3">
-                            <span className="text-[9px] font-bold bg-ambar/20 text-ambar px-1.5 py-0.5 rounded uppercase tracking-wide">
-                              COMBO
-                            </span>
-                            <p className="text-sm font-semibold text-navy">{comboNombre}</p>
-                          </div>
-                          {slots.map(slot => (
-                            <div key={slot.slotNombre} className="mb-3 last:mb-0">
-                              <p className="text-[10px] font-bold text-ambar/80 uppercase tracking-wide mb-1">
-                                {slot.slotNombre}
-                                <span className="ml-1.5 font-normal normal-case text-navy/50">
-                                  · {slot.platoNombre}
-                                </span>
-                              </p>
-                              <div className="ml-3 pl-3 border-l-2 border-ambar/20 space-y-1.5">
-                                {slot.rows.map((item, idx) => (
+                {/* ── PRODUCTO y SERVICIO (en pausa: solo en auditorías anteriores) ── */}
+                {!soloLocal && (
+                  <>
+                    <Seccion titulo="Producto" dot="bg-naranja" borde="border-naranja/30" fondo="bg-naranja/5">
+                      {items.length === 0 ? (
+                        <p className="text-sm text-navy/40 italic mb-4">No se evaluaron platos en esta auditoría.</p>
+                      ) : (
+                        <div className="space-y-4 mb-4">
+                          {/* Platos sueltos */}
+                          {Object.entries(sueltoGroups).map(([pid, g]) => (
+                            <div key={pid}>
+                              <p className="text-sm font-semibold text-navy mb-2">{g.nombre}</p>
+                              <div className="space-y-1.5">
+                                {g.rows.map((item, idx) => (
                                   <CheckRow key={idx} label={item.ingrediente_nombre} val={item.contiene} />
                                 ))}
                               </div>
                             </div>
                           ))}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                  <ObsRO      obs={obsByArea('PRODUCTO')} />
-                  <OportRO    texto={auditoria.oportunidad_producto} />
-                  <EvidRO evids={evidByArea('PRODUCTO')} onLightbox={setLightbox} />
-                </Seccion>
 
-                {/* ── SERVICIO ─────────────────────────────────────── */}
-                <Seccion titulo="Servicio" dot="bg-ambar" borde="border-ambar/40" fondo="bg-ambar/5">
-                  {servicio ? (
-                    <>
-                      <GrupoCheck titulo="Fidelización">
-                        <CheckRow label="Speech de bienvenida"                      val={servicio.fid_speech} />
-                        <CheckRow label="Nombre del camarero"                       val={servicio.fid_nombre_camarero} />
-                        <CheckRow label="Comunicó sobre la tarjeta de fidelización" val={servicio.fid_tarjeta} />
-                      </GrupoCheck>
-
-                      <GrupoCheck titulo="Upselling">
-                        <CheckRow label="Oferta de bebidas"     val={servicio.ups_bebidas} />
-                        <CheckRow label="Comunicó meta del día" val={servicio.ups_meta_dia} />
-                      </GrupoCheck>
-
-                      <GrupoCheck titulo="Presentación">
-                        <CheckRow label="Uniformes"          val={servicio.pres_uniformes} />
-                        <CheckRow label="Cabellos recogidos" val={servicio.pres_cabellos} />
-                        <CheckRow label="Uñas cuidadas"      val={servicio.pres_unas} />
-                        <CheckRow label="Zapatos adecuados"  val={servicio.pres_zapatos} />
-                        <CheckRow label="Barba / Maquillaje" val={servicio.pres_barba_o_maquillaje} />
-                      </GrupoCheck>
-
-                      <div className="mb-4">
-                        <p className="text-xs font-semibold text-navy/50 uppercase tracking-wide mb-3">
-                          Tiempos de atención
-                        </p>
-                        {servicio.tiempos_base_activo === false ? (
-                          <p className="text-sm text-navy/35 italic">Tiempos no evaluados en esta auditoría.</p>
-                        ) : (
-                          <div className="space-y-2.5">
-                            <TiempoRO label="Entrante"        real={servicio.tiempo_entrante_min}  max={tiemposMax.entrante}  ok={servicio.tiempo_entrante_ok} />
-                            <TiempoRO label="Plato principal" real={servicio.tiempo_principal_min} max={tiemposMax.principal} ok={servicio.tiempo_principal_ok} />
-                            <TiempoRO label="Bebida"          real={servicio.tiempo_bebida_min}    max={tiemposMax.bebida}   ok={servicio.tiempo_bebida_ok} />
-                            <TiempoRO label="Postre"          real={servicio.tiempo_postre_min}    max={tiemposMax.postre}   ok={servicio.tiempo_postre_ok} />
-                          </div>
-                        )}
-                      </div>
-
-                      {(servicio.tiempo_sandwich_activo || servicio.tiempo_jugos_activo) && (
-                        <div className="mb-4">
-                          <p className="text-xs font-semibold text-navy/50 uppercase tracking-wide mb-3">
-                            Tiempos adicionales — Cholito
-                          </p>
-                          <div className="space-y-2.5">
-                            {servicio.tiempo_sandwich_activo && (
-                              <TiempoRO label="Sándwich" real={servicio.tiempo_sandwich_min} max={tiemposMax.sandwich} ok={servicio.tiempo_sandwich_ok} />
-                            )}
-                            {servicio.tiempo_jugos_activo && (
-                              <TiempoRO label="Jugos" real={servicio.tiempo_jugos_min} max={tiemposMax.jugos} ok={servicio.tiempo_jugos_ok} />
-                            )}
-                          </div>
+                          {/* Combos */}
+                          {[...comboGroups.entries()].map(([comboNombre, slots]) => (
+                            <div key={comboNombre} className="rounded-2xl border-2 border-ambar/25 bg-ambar/5 p-4">
+                              <div className="flex items-center gap-2 mb-3">
+                                <span className="text-[9px] font-bold bg-ambar/20 text-ambar px-1.5 py-0.5 rounded uppercase tracking-wide">
+                                  COMBO
+                                </span>
+                                <p className="text-sm font-semibold text-navy">{comboNombre}</p>
+                              </div>
+                              {slots.map(slot => (
+                                <div key={slot.slotNombre} className="mb-3 last:mb-0">
+                                  <p className="text-[10px] font-bold text-ambar/80 uppercase tracking-wide mb-1">
+                                    {slot.slotNombre}
+                                    <span className="ml-1.5 font-normal normal-case text-navy/50">
+                                      · {slot.platoNombre}
+                                    </span>
+                                  </p>
+                                  <div className="ml-3 pl-3 border-l-2 border-ambar/20 space-y-1.5">
+                                    {slot.rows.map((item, idx) => (
+                                      <CheckRow key={idx} label={item.ingrediente_nombre} val={item.contiene} />
+                                    ))}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
                         </div>
                       )}
-                    </>
-                  ) : (
-                    <p className="text-sm text-navy/40 italic mb-4">Sin datos de servicio.</p>
-                  )}
-                  <ObsRO   obs={obsByArea('SERVICIO')} />
-                  <OportRO texto={auditoria.oportunidad_servicio} />
-                  <EvidRO  evids={evidByArea('SERVICIO')} onLightbox={setLightbox} />
-                </Seccion>
+                      <ObsRO      obs={obsByArea('PRODUCTO')} />
+                      <OportRO    texto={auditoria.oportunidad_producto} />
+                      <EvidRO evids={evidByArea('PRODUCTO')} onLightbox={setLightbox} />
+                    </Seccion>
+
+                    {/* ── SERVICIO ─────────────────────────────────────── */}
+                    <Seccion titulo="Servicio" dot="bg-ambar" borde="border-ambar/40" fondo="bg-ambar/5">
+                      {servicio ? (
+                        <>
+                          <GrupoCheck titulo="Fidelización">
+                            <CheckRow label="Speech de bienvenida"                      val={servicio.fid_speech} />
+                            <CheckRow label="Nombre del camarero"                       val={servicio.fid_nombre_camarero} />
+                            <CheckRow label="Comunicó sobre la tarjeta de fidelización" val={servicio.fid_tarjeta} />
+                          </GrupoCheck>
+
+                          <GrupoCheck titulo="Upselling">
+                            <CheckRow label="Oferta de bebidas"     val={servicio.ups_bebidas} />
+                            <CheckRow label="Comunicó meta del día" val={servicio.ups_meta_dia} />
+                          </GrupoCheck>
+
+                          <GrupoCheck titulo="Presentación">
+                            <CheckRow label="Uniformes"          val={servicio.pres_uniformes} />
+                            <CheckRow label="Cabellos recogidos" val={servicio.pres_cabellos} />
+                            <CheckRow label="Uñas cuidadas"      val={servicio.pres_unas} />
+                            <CheckRow label="Zapatos adecuados"  val={servicio.pres_zapatos} />
+                            <CheckRow label="Barba / Maquillaje" val={servicio.pres_barba_o_maquillaje} />
+                          </GrupoCheck>
+
+                          <div className="mb-4">
+                            <p className="text-xs font-semibold text-navy/50 uppercase tracking-wide mb-3">
+                              Tiempos de atención
+                            </p>
+                            {servicio.tiempos_base_activo === false ? (
+                              <p className="text-sm text-navy/35 italic">Tiempos no evaluados en esta auditoría.</p>
+                            ) : (
+                              <div className="space-y-2.5">
+                                <TiempoRO label="Entrante"        real={servicio.tiempo_entrante_min}  max={tiemposMax.entrante}  ok={servicio.tiempo_entrante_ok} />
+                                <TiempoRO label="Plato principal" real={servicio.tiempo_principal_min} max={tiemposMax.principal} ok={servicio.tiempo_principal_ok} />
+                                <TiempoRO label="Bebida"          real={servicio.tiempo_bebida_min}    max={tiemposMax.bebida}   ok={servicio.tiempo_bebida_ok} />
+                                <TiempoRO label="Postre"          real={servicio.tiempo_postre_min}    max={tiemposMax.postre}   ok={servicio.tiempo_postre_ok} />
+                              </div>
+                            )}
+                          </div>
+
+                          {(servicio.tiempo_sandwich_activo || servicio.tiempo_jugos_activo) && (
+                            <div className="mb-4">
+                              <p className="text-xs font-semibold text-navy/50 uppercase tracking-wide mb-3">
+                                Tiempos adicionales — Cholito
+                              </p>
+                              <div className="space-y-2.5">
+                                {servicio.tiempo_sandwich_activo && (
+                                  <TiempoRO label="Sándwich" real={servicio.tiempo_sandwich_min} max={tiemposMax.sandwich} ok={servicio.tiempo_sandwich_ok} />
+                                )}
+                                {servicio.tiempo_jugos_activo && (
+                                  <TiempoRO label="Jugos" real={servicio.tiempo_jugos_min} max={tiemposMax.jugos} ok={servicio.tiempo_jugos_ok} />
+                                )}
+                              </div>
+                            </div>
+                          )}
+                      </>
+                    ) : (
+                      <p className="text-sm text-navy/40 italic mb-4">Sin datos de servicio.</p>
+                    )}
+                    <ObsRO   obs={obsByArea('SERVICIO')} />
+                    <OportRO texto={auditoria.oportunidad_servicio} />
+                    <EvidRO  evids={evidByArea('SERVICIO')} onLightbox={setLightbox} />
+                  </Seccion>
+                  </>
+                )}
 
                 {/* ── LOCAL ────────────────────────────────────────── */}
                 <Seccion titulo="Local" dot="bg-navy" borde="border-navy/20" fondo="bg-navy/5">
@@ -436,9 +446,9 @@ export default function DetalleAuditoria({ auditoria, localNombre, obs, onClose 
                 {/* ── DESGLOSE DEL CÁLCULO ───────────────────────────── */}
                 <Seccion titulo="Desglose del cálculo" dot="bg-navy" borde="border-navy/20" fondo="bg-white">
                   <div className="space-y-3 mb-1">
-                    <DesgloseFila label="Producto" valor={auditoria.nota_producto} reducido={reduccion50.PRODUCTO} />
-                    <DesgloseFila label="Servicio" valor={auditoria.nota_servicio} reducido={reduccion50.SERVICIO} />
-                    <DesgloseFila label="Local"    valor={auditoria.nota_local}    reducido={reduccion50.LOCAL} />
+                    {!soloLocal && <DesgloseFila label="Producto" valor={auditoria.nota_producto} max={AREA_MAX} reducido={reduccion50.PRODUCTO} />}
+                    {!soloLocal && <DesgloseFila label="Servicio" valor={auditoria.nota_servicio} max={AREA_MAX} reducido={reduccion50.SERVICIO} />}
+                    <DesgloseFila label="Local" valor={auditoria.nota_local} max={localMax} reducido={reduccion50.LOCAL} />
                   </div>
 
                   {descuentoRIPorAspecto.some(d => d.descuento > 0) && (
@@ -664,13 +674,13 @@ function ConformeBadge({ value }: { value: boolean | null }) {
   )
 }
 
-function DesgloseFila({ label, valor, reducido }: { label: string; valor: number | null; reducido: boolean }) {
+function DesgloseFila({ label, valor, max, reducido }: { label: string; valor: number | null; max: number; reducido: boolean }) {
   return (
     <div>
       <div className="flex items-center justify-between text-sm">
         <span className="text-navy/60">{label}</span>
         <span className="font-semibold tabular-nums text-navy">
-          {(valor ?? 0).toFixed(2)} <span className="text-navy/30 font-normal">/ 6.67</span>
+          {(valor ?? 0).toFixed(2)} <span className="text-navy/30 font-normal">/ {+max.toFixed(2)}</span>
         </span>
       </div>
       {reducido && (
@@ -693,7 +703,7 @@ function NotaCard({ label, valor, max }: { label: string; valor: number | null; 
     <div className="rounded-xl bg-navy/5 p-3">
       <p className="text-[10px] font-bold uppercase tracking-wide text-navy/50 mb-1">{label}</p>
       <p className={`text-xl font-bold tabular-nums ${txtColor}`}>{v.toFixed(2)}</p>
-      <p className="text-[10px] text-navy/30">/ {max.toFixed(2)}</p>
+      <p className="text-[10px] text-navy/30">/ {+max.toFixed(2)}</p>
       <div className="mt-1.5 h-1.5 rounded-full bg-navy/10 overflow-hidden">
         <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
       </div>
