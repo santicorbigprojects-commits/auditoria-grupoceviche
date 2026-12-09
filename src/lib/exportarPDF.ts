@@ -18,6 +18,9 @@ import {
   calcularNotaLocal,
   calcularDescuentoRevisionInternaPorAspecto,
   huboReduccion50PorExtrema,
+  esSoloLocal,
+  maxLocal,
+  AREA_MAX,
   type ObservacionCalculo,
   type ObservacionRI,
   type ConfigRI,
@@ -96,8 +99,6 @@ const AMBAR: [number, number, number]     = [255, 148, 69]
 const MARRON: [number, number, number]    = [78, 16, 21]
 const GRIS: [number, number, number]      = [150, 150, 150]
 const VERDE: [number, number, number]     = [22, 163, 74]
-
-const AREA_MAX = 20 / 3
 
 const SEV_LABEL: Record<Severidad, string> = {
   NINGUNA: 'Ninguna',
@@ -439,67 +440,70 @@ export async function exportarAuditoriaPDF(auditoria: AuAuditoria, localNombre: 
 
   drawCabecera(doc, cursor, auditoria, localNombre, auditorNombre)
 
-  // ── PRODUCTO ─────────────────────────────────────────────────────────
-  sectionHeader(doc, cursor, 'Producto', NARANJA)
-  drawProducto(doc, cursor, items)
-  tabla(
-    doc, cursor,
-    [['Severidad', 'Observación']],
-    obsByArea('PRODUCTO').map(o => [SEV_LABEL[o.severidad], o.texto]),
-    NARANJA,
-    { 0: { cellWidth: 40 } },
-  )
-  comentarioBlock(doc, cursor, auditoria.oportunidad_producto)
-  evidenciasGrid(doc, cursor, evidByArea('PRODUCTO'))
-
-  // ── SERVICIO ─────────────────────────────────────────────────────────
-  sectionHeader(doc, cursor, 'Servicio', AMBAR)
-  if (servicio) {
+  // Producto y Servicio en pausa: solo aparecen en auditorías anteriores
+  if (!esSoloLocal(auditoria)) {
+    // ── PRODUCTO ─────────────────────────────────────────────────────────
+    sectionHeader(doc, cursor, 'Producto', NARANJA)
+    drawProducto(doc, cursor, items)
     tabla(
       doc, cursor,
-      [['Grupo', 'Ítem', 'Cumple']],
-      [
-        ...Object.entries(FIDELIZACION_LABEL).map(([k, l]) => ['Fidelización', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
-        ...Object.entries(UPSELLING_LABEL).map(([k, l]) => ['Upselling', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
-        ...Object.entries(PRESENTACION_LABEL).map(([k, l]) => ['Presentación', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
-      ],
-      AMBAR,
-      { 2: { cellWidth: 22, halign: 'center' } },
+      [['Severidad', 'Observación']],
+      obsByArea('PRODUCTO').map(o => [SEV_LABEL[o.severidad], o.texto]),
+      NARANJA,
+      { 0: { cellWidth: 40 } },
     )
-    const servRec = servicio as unknown as Record<string, unknown>
-    if (servRec['tiempos_base_activo'] === false) {
-      textoVacio(doc, cursor, 'Tiempos de atención no evaluados en esta auditoría.')
-    } else {
-      const tiempoRows: string[][] = (['entrante', 'principal', 'bebida', 'postre'] as TimeKey[]).map(k => {
-        const real = (servicio as unknown as Record<string, number | null>)[`tiempo_${k}_min`]
-        const ok   = (servicio as unknown as Record<string, boolean | null>)[`tiempo_${k}_ok`]
-        return [TIEMPO_LABEL[k], real != null ? `${real} min` : '-', `${tiemposMax[k]} min`, siNo(ok)]
-      })
-      tabla(doc, cursor, [['Tiempo', 'Real', 'Máximo', 'Cumple']], tiempoRows, AMBAR, { 3: { cellWidth: 22, halign: 'center' } })
-    }
+    comentarioBlock(doc, cursor, auditoria.oportunidad_producto)
+    evidenciasGrid(doc, cursor, evidByArea('PRODUCTO'))
 
-    const cholitoKeys = (['sandwich', 'jugos'] as TimeKey[]).filter(k => servRec[`tiempo_${k}_activo`] === true)
-    if (cholitoKeys.length > 0) {
-      subTitulo(doc, cursor, 'Tiempos adicionales — Cholito')
-      const tiempoCholitoRows: string[][] = cholitoKeys.map(k => {
-        const real = (servicio as unknown as Record<string, number | null>)[`tiempo_${k}_min`]
-        const ok   = (servicio as unknown as Record<string, boolean | null>)[`tiempo_${k}_ok`]
-        return [TIEMPO_LABEL[k], real != null ? `${real} min` : '-', `${tiemposMax[k]} min`, siNo(ok)]
-      })
-      tabla(doc, cursor, [['Tiempo', 'Real', 'Máximo', 'Cumple']], tiempoCholitoRows, AMBAR, { 3: { cellWidth: 22, halign: 'center' } })
+    // ── SERVICIO ─────────────────────────────────────────────────────────
+    sectionHeader(doc, cursor, 'Servicio', AMBAR)
+    if (servicio) {
+      tabla(
+        doc, cursor,
+        [['Grupo', 'Ítem', 'Cumple']],
+        [
+          ...Object.entries(FIDELIZACION_LABEL).map(([k, l]) => ['Fidelización', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
+          ...Object.entries(UPSELLING_LABEL).map(([k, l]) => ['Upselling', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
+          ...Object.entries(PRESENTACION_LABEL).map(([k, l]) => ['Presentación', l, siNo((servicio as unknown as Record<string, boolean | null>)[k])]),
+        ],
+        AMBAR,
+        { 2: { cellWidth: 22, halign: 'center' } },
+      )
+      const servRec = servicio as unknown as Record<string, unknown>
+      if (servRec['tiempos_base_activo'] === false) {
+        textoVacio(doc, cursor, 'Tiempos de atención no evaluados en esta auditoría.')
+      } else {
+        const tiempoRows: string[][] = (['entrante', 'principal', 'bebida', 'postre'] as TimeKey[]).map(k => {
+          const real = (servicio as unknown as Record<string, number | null>)[`tiempo_${k}_min`]
+          const ok   = (servicio as unknown as Record<string, boolean | null>)[`tiempo_${k}_ok`]
+          return [TIEMPO_LABEL[k], real != null ? `${real} min` : '-', `${tiemposMax[k]} min`, siNo(ok)]
+        })
+        tabla(doc, cursor, [['Tiempo', 'Real', 'Máximo', 'Cumple']], tiempoRows, AMBAR, { 3: { cellWidth: 22, halign: 'center' } })
+      }
+
+      const cholitoKeys = (['sandwich', 'jugos'] as TimeKey[]).filter(k => servRec[`tiempo_${k}_activo`] === true)
+      if (cholitoKeys.length > 0) {
+        subTitulo(doc, cursor, 'Tiempos adicionales — Cholito')
+        const tiempoCholitoRows: string[][] = cholitoKeys.map(k => {
+          const real = (servicio as unknown as Record<string, number | null>)[`tiempo_${k}_min`]
+          const ok   = (servicio as unknown as Record<string, boolean | null>)[`tiempo_${k}_ok`]
+          return [TIEMPO_LABEL[k], real != null ? `${real} min` : '-', `${tiemposMax[k]} min`, siNo(ok)]
+        })
+        tabla(doc, cursor, [['Tiempo', 'Real', 'Máximo', 'Cumple']], tiempoCholitoRows, AMBAR, { 3: { cellWidth: 22, halign: 'center' } })
+      }
+    } else {
+      textoVacio(doc, cursor, 'Sin datos de servicio.')
     }
-  } else {
-    textoVacio(doc, cursor, 'Sin datos de servicio.')
+    tabla(
+      doc, cursor,
+      [['Severidad', 'Observación']],
+      obsByArea('SERVICIO').map(o => [SEV_LABEL[o.severidad], o.texto]),
+      AMBAR,
+      { 0: { cellWidth: 40 } },
+    )
+    comentarioBlock(doc, cursor, auditoria.oportunidad_servicio)
+    evidenciasGrid(doc, cursor, evidByArea('SERVICIO'))
   }
-  tabla(
-    doc, cursor,
-    [['Severidad', 'Observación']],
-    obsByArea('SERVICIO').map(o => [SEV_LABEL[o.severidad], o.texto]),
-    AMBAR,
-    { 0: { cellWidth: 40 } },
-  )
-  comentarioBlock(doc, cursor, auditoria.oportunidad_servicio)
-  evidenciasGrid(doc, cursor, evidByArea('SERVICIO'))
 
   // ── LOCAL ────────────────────────────────────────────────────────────
   sectionHeader(doc, cursor, 'Local', NAVY)
@@ -584,12 +588,16 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
 
   cursor.y = 37
 
+  const soloLocal = esSoloLocal(auditoria)
   const notas: { label: string; val: number | null; max: number; big?: boolean }[] = [
-    { label: 'Producto', val: auditoria.nota_producto, max: AREA_MAX },
-    { label: 'Servicio', val: auditoria.nota_servicio, max: AREA_MAX },
-    { label: 'Local',    val: auditoria.nota_local,    max: AREA_MAX },
+    ...(soloLocal ? [] : [
+      { label: 'Producto', val: auditoria.nota_producto, max: AREA_MAX },
+      { label: 'Servicio', val: auditoria.nota_servicio, max: AREA_MAX },
+    ]),
+    { label: 'Local',    val: auditoria.nota_local,    max: maxLocal(soloLocal) },
     { label: 'Total',    val: auditoria.nota_total,    max: 20, big: true },
   ]
+  // Se mantiene el ancho de tarjeta de 4 columnas aunque haya menos tarjetas
   const cardW = (CONTENT_W - 3 * 4) / 4
   const cardH = 22
   notas.forEach((n, i) => {
@@ -609,7 +617,7 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7)
     doc.setTextColor(...GRIS)
-    doc.text(`/ ${n.max.toFixed(n.big ? 0 : 2)}`, x + 3, cursor.y + 20)
+    doc.text(`/ ${+n.max.toFixed(2)}`, x + 3, cursor.y + 20)
   })
   cursor.y += cardH + 8
   doc.setTextColor(...NAVY)
@@ -667,10 +675,13 @@ function drawDesglose(
   configSev: ConfigSeveridad,
   descuentoRIPorAspecto: { aspecto: AspectoRI; descuento: number }[],
 ) {
+  const soloLocal = esSoloLocal(auditoria)
+  const localMax  = maxLocal(soloLocal)
+
   // Base (nota sin descuentos) reutilizando las mismas funciones de calculo.ts, sin observaciones
   const baseProducto = calcularNotaProducto(items, [], configSev)
   const baseServicio = calcularNotaServicio(servicio ?? {}, [], configSev)
-  const baseLocal    = calcularNotaLocal(localData ?? {}, [], configSev)
+  const baseLocal    = calcularNotaLocal(localData ?? {}, [], configSev, localMax)
 
   function descuentoFijo(area: Area): number {
     return obsAll
@@ -681,10 +692,12 @@ function drawDesglose(
       }, 0)
   }
 
-  const areas: { label: string; base: number; final: number | null; area: Area }[] = [
-    { label: 'Producto', base: baseProducto, final: auditoria.nota_producto, area: 'PRODUCTO' },
-    { label: 'Servicio', base: baseServicio, final: auditoria.nota_servicio, area: 'SERVICIO' },
-    { label: 'Local',    base: baseLocal,    final: auditoria.nota_local,    area: 'LOCAL' },
+  const areas: { label: string; base: number; final: number | null; max: number; area: Area }[] = [
+    ...(soloLocal ? [] : [
+      { label: 'Producto', base: baseProducto, final: auditoria.nota_producto, max: AREA_MAX, area: 'PRODUCTO' as const },
+      { label: 'Servicio', base: baseServicio, final: auditoria.nota_servicio, max: AREA_MAX, area: 'SERVICIO' as const },
+    ]),
+    { label: 'Local',    base: baseLocal,    final: auditoria.nota_local,    max: localMax, area: 'LOCAL' },
   ]
 
   doc.setFontSize(9)
@@ -700,7 +713,7 @@ function drawDesglose(
     doc.text(`Base: ${a.base.toFixed(2)}   ·   Descuento observaciones: -${desc.toFixed(2)}`, MARGIN + 28, cursor.y)
     doc.setFont('helvetica', 'bold')
     doc.setTextColor(...NAVY)
-    doc.text(`= ${(a.final ?? 0).toFixed(2)} / ${AREA_MAX.toFixed(2)}`, MARGIN + 145, cursor.y)
+    doc.text(`= ${(a.final ?? 0).toFixed(2)} / ${a.max.toFixed(2)}`, MARGIN + 145, cursor.y)
     cursor.y += 5
     if (reducido) {
       doc.setFont('helvetica', 'bold')
@@ -734,12 +747,19 @@ function drawDesglose(
   const s = auditoria.nota_servicio ?? 0
   const l = auditoria.nota_local ?? 0
   const dri = auditoria.descuento_ri ?? 0
-  doc.text('Total = Producto + Servicio + Local - Descuento Rev. Interna', MARGIN, cursor.y)
+  doc.text(
+    soloLocal
+      ? 'Total = Local - Descuento Rev. Interna'
+      : 'Total = Producto + Servicio + Local - Descuento Rev. Interna',
+    MARGIN, cursor.y,
+  )
   cursor.y += 5
   doc.setFont('helvetica', 'normal')
   doc.setTextColor(...GRIS)
   doc.text(
-    `= ${p.toFixed(2)} + ${s.toFixed(2)} + ${l.toFixed(2)} - ${dri.toFixed(2)}`,
+    soloLocal
+      ? `= ${l.toFixed(2)} - ${dri.toFixed(2)}`
+      : `= ${p.toFixed(2)} + ${s.toFixed(2)} + ${l.toFixed(2)} - ${dri.toFixed(2)}`,
     MARGIN, cursor.y,
   )
   cursor.y += 6

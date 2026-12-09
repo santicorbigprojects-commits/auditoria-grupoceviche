@@ -37,7 +37,7 @@ export default function NuevaAuditoriaPage() {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
         <TipoCard
           titulo="Auditoría de calidad"
-          descripcion="Producto, servicio, local y revisión interna. Nota numérica sobre 20."
+          descripcion="Local y revisión interna. Nota numérica sobre 20."
           icon={<IconCalidad />}
           onClick={() => setTipo('calidad')}
         />

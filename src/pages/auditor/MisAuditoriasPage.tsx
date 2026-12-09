@@ -15,6 +15,8 @@ import {
   calcularNotaLocal,
   calcularNotaTotal,
   calcularDescuentoRevisionInterna,
+  esSoloLocal,
+  maxLocal,
   type ObservacionCalculo,
   type ObservacionRI,
   type ConfigRI,
@@ -380,6 +382,9 @@ interface EditarProps {
 
 function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
   const store = useAuditoriaStore()
+  // Auditorías nuevas (Producto y Servicio en pausa) se editan solo con Local;
+  // las anteriores conservan el modelo de tres áreas.
+  const soloLocal = esSoloLocal(auditoria)
 
   const [loading,   setLoading]   = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -428,9 +433,9 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
           supabase.from('au_config_severidad').select('*'),
           supabase.from('au_config_ri').select('*'),
           supabase.from('au_locales').select('marca_id').eq('id', lid).maybeSingle(),
-          cargarPlatos(lid),
-          cargarCombos(lid),
-          cargarTiempos(lid),
+          soloLocal ? Promise.resolve<PlatoConIngredientes[]>([]) : cargarPlatos(lid),
+          soloLocal ? Promise.resolve<ComboConSlots[]>([])        : cargarCombos(lid),
+          soloLocal ? Promise.resolve({ ...TIEMPOS_DEFAULT })     : cargarTiempos(lid),
         ])
 
         setEsCholito(auLocalData?.marca_id === 'cholito')
@@ -730,11 +735,16 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
     .map(o => ({ aspecto: o.area as AspectoRI, severidad: o.severidad }))
 
   /* ── Notas en vivo ────────────────────────────────────────────────────── */
-  const notaP = calcularNotaProducto(store.productoItems, obsPrincipales, cfgMap)
-  const notaS = calcularNotaServicio(store.servicio,      obsPrincipales, cfgMap)
-  const notaL = calcularNotaLocal(store.localChecklist,   obsPrincipales, cfgMap)
+  const notaP = soloLocal ? null : calcularNotaProducto(store.productoItems, obsPrincipales, cfgMap)
+  const notaS = soloLocal ? null : calcularNotaServicio(store.servicio,      obsPrincipales, cfgMap)
+  const notaL = calcularNotaLocal(store.localChecklist, obsPrincipales, cfgMap, maxLocal(soloLocal))
   const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap)
   const notaT = calcularNotaTotal(notaP, notaS, notaL, descuentoRI)
+
+  // En auditorías de solo Local no se guarda nada de Producto ni de Servicio.
+  const observacionesAGuardar = soloLocal
+    ? store.observaciones.filter(o => o.area !== 'PRODUCTO' && o.area !== 'SERVICIO')
+    : store.observaciones
 
   /* ── Guardar (UPDATE + delete/insert hijas) ───────────────────────────── */
   async function handleGuardar() {
@@ -746,13 +756,13 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
       // 1. UPDATE cabecera
       const { error: e1 } = await supabase.from('au_auditorias').update({
         fecha:                store.fecha,
-        mesero_nombre:        store.mesero_nombre || null,
-        nota_producto:        +notaP.toFixed(2),
-        nota_servicio:        +notaS.toFixed(2),
+        mesero_nombre:        soloLocal ? null : store.mesero_nombre || null,
+        nota_producto:        notaP === null ? null : +notaP.toFixed(2),
+        nota_servicio:        notaS === null ? null : +notaS.toFixed(2),
         nota_local:           +notaL.toFixed(2),
         nota_total:           +notaT.toFixed(2),
-        oportunidad_producto: store.oportunidad_producto || null,
-        oportunidad_servicio: store.oportunidad_servicio || null,
+        oportunidad_producto: soloLocal ? null : store.oportunidad_producto || null,
+        oportunidad_servicio: soloLocal ? null : store.oportunidad_servicio || null,
         oportunidad_local:    store.oportunidad_local    || null,
         ri_revision_conforme:     store.riConforme.RI_REVISION,
         ri_rotulacion_conforme:   store.riConforme.RI_ROTULACION,
@@ -764,33 +774,35 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
       }).eq('id', aid)
       if (e1) throw e1
 
-      // 2. Producto items: delete + insert
-      const { error: e2d } = await supabase.from('au_auditoria_producto_items').delete().eq('auditoria_id', aid)
-      if (e2d) throw e2d
-      if (store.productoItems.length > 0) {
-        const { error: e2i } = await supabase.from('au_auditoria_producto_items').insert(
-          store.productoItems.map(i => ({
-            auditoria_id:       aid,
-            plato_id:           i.plato_id,
-            plato_nombre:       i.plato_nombre,
-            ingrediente_nombre: i.ingrediente_nombre,
-            cumple:             !!i.contiene,
-            contiene:           !!i.contiene,
-            limpieza:           false,
-            peso_adecuado:      false,
-            combo_nombre:       i.combo_nombre ?? null,
-            slot_nombre:        i.slot_nombre  ?? null,
-          }))
-        )
-        if (e2i) throw e2i
-      }
+      // 2. Producto items: delete + insert (no aplica en auditorías de solo Local)
+      if (!soloLocal) {
+        const { error: e2d } = await supabase.from('au_auditoria_producto_items').delete().eq('auditoria_id', aid)
+        if (e2d) throw e2d
+        if (store.productoItems.length > 0) {
+          const { error: e2i } = await supabase.from('au_auditoria_producto_items').insert(
+            store.productoItems.map(i => ({
+              auditoria_id:       aid,
+              plato_id:           i.plato_id,
+              plato_nombre:       i.plato_nombre,
+              ingrediente_nombre: i.ingrediente_nombre,
+              cumple:             !!i.contiene,
+              contiene:           !!i.contiene,
+              limpieza:           false,
+              peso_adecuado:      false,
+              combo_nombre:       i.combo_nombre ?? null,
+              slot_nombre:        i.slot_nombre  ?? null,
+            }))
+          )
+          if (e2i) throw e2i
+        }
 
-      // 3. Servicio: delete + insert
-      await supabase.from('au_auditoria_servicio').delete().eq('auditoria_id', aid)
-      const { error: e3 } = await supabase.from('au_auditoria_servicio').insert({
-        auditoria_id: aid, ...store.servicio,
-      })
-      if (e3) throw e3
+        // 3. Servicio: delete + insert
+        await supabase.from('au_auditoria_servicio').delete().eq('auditoria_id', aid)
+        const { error: e3 } = await supabase.from('au_auditoria_servicio').insert({
+          auditoria_id: aid, ...store.servicio,
+        })
+        if (e3) throw e3
+      }
 
       // 4. Local: delete + insert
       await supabase.from('au_auditoria_local').delete().eq('auditoria_id', aid)
@@ -802,9 +814,9 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
       // 5. Observaciones: delete + insert (incluye áreas 1-3 y aspectos de Revisión Interna)
       const { error: e5d } = await supabase.from('au_observaciones').delete().eq('auditoria_id', aid)
       if (e5d) throw e5d
-      if (store.observaciones.length > 0) {
+      if (observacionesAGuardar.length > 0) {
         const { error: e5i } = await supabase.from('au_observaciones').insert(
-          store.observaciones.map(o => ({
+          observacionesAGuardar.map(o => ({
             auditoria_id: aid,
             area:         o.area,
             texto:        o.texto,
@@ -819,7 +831,9 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
       // (storage add/remove ya fue manejado en tiempo real por EvidenciasUploader)
       const { error: e6d } = await supabase.from('au_evidencias').delete().eq('auditoria_id', aid)
       if (e6d) throw e6d
-      const AREAS_EVIDENCIA: (Area | 'REVISION_INTERNA')[] = ['PRODUCTO', 'SERVICIO', 'LOCAL', 'REVISION_INTERNA']
+      const AREAS_EVIDENCIA: (Area | 'REVISION_INTERNA')[] = soloLocal
+        ? ['LOCAL', 'REVISION_INTERNA']
+        : ['PRODUCTO', 'SERVICIO', 'LOCAL', 'REVISION_INTERNA']
       const evidRows = AREAS_EVIDENCIA.flatMap(area =>
         store.evidencias[area].map(ev => ({ auditoria_id: aid, area, url: ev.url, etiqueta: ev.etiqueta ?? null }))
       )
@@ -916,17 +930,21 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
             </div>
           </div>
 
-          <SeccionProducto
-            platos={platos}
-            platosSeleccionados={platosSeleccionados}
-            onTogglePlato={handleTogglePlato}
-            combos={combos}
-            combosSeleccionados={combosSeleccionados}
-            onToggleCombo={handleToggleCombo}
-            slotPlatoElegido={slotPlatoElegido}
-            onElegirPlatoEnSlot={handleElegirPlatoEnSlot}
-          />
-          <SeccionServicio tiemposMax={tiemposMax} esCholito={esCholito} />
+          {!soloLocal && (
+            <>
+              <SeccionProducto
+                platos={platos}
+                platosSeleccionados={platosSeleccionados}
+                onTogglePlato={handleTogglePlato}
+                combos={combos}
+                combosSeleccionados={combosSeleccionados}
+                onToggleCombo={handleToggleCombo}
+                slotPlatoElegido={slotPlatoElegido}
+                onElegirPlatoEnSlot={handleElegirPlatoEnSlot}
+              />
+              <SeccionServicio tiemposMax={tiemposMax} esCholito={esCholito} />
+            </>
+          )}
           <SeccionLocal />
           <SeccionRevisionInterna />
 
