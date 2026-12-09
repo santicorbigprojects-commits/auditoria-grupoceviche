@@ -1,7 +1,17 @@
 import { useState, useEffect } from 'react'
+import { useStore } from 'zustand'
 import { supabase } from '../../lib/supabase'
 import { useAuthStore } from '../../store/authStore'
-import { useSeguridadAlimentariaStore, type RespuestaDraft, type PersonaDraft } from '../../store/seguridadAlimentariaStore'
+import {
+  crearSeguridadAlimentariaStore,
+  seguridadNuevaStore,
+  BORRADOR_SEGURIDAD,
+  type RespuestaDraft,
+  type PersonaDraft,
+} from '../../store/seguridadAlimentariaStore'
+import { useBorrador } from '../../hooks/useBorrador'
+import { borrarBorrador } from '../../lib/borrador'
+import AvisoBorrador from '../../components/auditoria/AvisoBorrador'
 import { CATALOGO_SA, calcularEstadoSeccion, calcularEstadoGlobal, type PuntoSA, type SeccionSA } from '../../lib/seguridadAlimentaria'
 import type { AuMarca, AuLocal, EstadoPunto, EstadoCualitativo, AuSaRespuesta, AuSaPersona } from '../../types'
 
@@ -31,8 +41,12 @@ interface Props {
 
 export default function SeguridadAlimentariaPage({ evaluacionId, localNombre, onBack }: Props) {
   const { cut } = useAuthStore()
-  const store   = useSeguridadAlimentariaStore()
   const modoEdicion = !!evaluacionId
+  // La evaluación nueva usa su store fijo, que se guarda como borrador en el dispositivo.
+  // Cada edición usa uno propio que no se guarda, para no pisar ese borrador.
+  const [storeApi] = useState(() => modoEdicion ? crearSeguridadAlimentariaStore() : seguridadNuevaStore)
+  const store = useStore(storeApi)
+  useBorrador(storeApi, 'seguridad', modoEdicion ? null : cut, BORRADOR_SEGURIDAD)
 
   const [marcas,        setMarcas]        = useState<AuMarca[]>([])
   const [locales,       setLocales]       = useState<AuLocal[]>([])
@@ -182,7 +196,10 @@ export default function SeguridadAlimentariaPage({ evaluacionId, localNombre, on
         if (eP) throw eP
       }
 
-      if (!modoEdicion) store.reset()
+      if (!modoEdicion) {
+        store.reset()
+        borrarBorrador('seguridad', cut)
+      }
       setGuardadoOk(true)
     } catch (err) {
       console.error(err)
@@ -190,6 +207,14 @@ export default function SeguridadAlimentariaPage({ evaluacionId, localNombre, on
     } finally {
       setGuardando(false)
     }
+  }
+
+  /* ── Descartar el borrador de la evaluación nueva ─────────────────────── */
+  async function descartarBorrador() {
+    storeApi.getState().reset()
+    if (cut) borrarBorrador('seguridad', cut)
+    setGuardadoOk(false)
+    setErrorGuardar(null)
   }
 
   /* ── Grupos para el selector de local (idéntico a la auditoría de calidad) ── */
@@ -243,6 +268,12 @@ export default function SeguridadAlimentariaPage({ evaluacionId, localNombre, on
           {modoEdicion ? 'Editar evaluación' : 'Evaluación de Seguridad Alimentaria'}
         </h2>
         <p className="text-sm text-navy/40 mt-0.5 capitalize">{fechaLabel}</p>
+        {!modoEdicion && !BORRADOR_SEGURIDAD.estaVacio(store) && (
+          <AvisoBorrador
+            onDescartar={descartarBorrador}
+            mensaje="Se borrará todo lo que has rellenado en esta evaluación. No se puede deshacer."
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-6 items-start">

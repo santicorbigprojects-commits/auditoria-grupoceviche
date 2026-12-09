@@ -9,6 +9,8 @@ interface AuthState {
   cargando: boolean
 
   cargarSesion: () => Promise<void>
+  /** Actualiza la sesión sin pantalla de carga: lo que esté abierto en la app sigue abierto. */
+  refrescarSesion: () => Promise<void>
   logout: () => Promise<void>
   isAuthenticated: () => boolean
 }
@@ -26,6 +28,18 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
       set({ cut: sesion.cut, nombre: sesion.nombre, rol: sesion.rol, cargando: false })
     } else {
       set({ cut: null, nombre: null, rol: null, cargando: false })
+    }
+  },
+
+  async refrescarSesion() {
+    if (!get().cut) return get().cargarSesion()
+    const nueva = await cargarSesionDesdeAuth().catch(() => null)
+    // null puede ser solo falta de red al volver a la app: se sigue con la sesión que había.
+    // Un cierre de sesión de verdad llega por el evento SIGNED_OUT.
+    if (!nueva) return
+    const { cut, nombre, rol } = get()
+    if (nueva.cut !== cut || nueva.nombre !== nombre || nueva.rol !== rol) {
+      set({ cut: nueva.cut, nombre: nueva.nombre, rol: nueva.rol })
     }
   },
 

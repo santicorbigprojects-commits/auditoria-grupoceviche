@@ -1,7 +1,15 @@
 import { useState, useEffect } from 'react'
+import { useStore } from 'zustand'
 import { supabase } from '../../lib/supabase'
-import { useAuditoriaStore } from '../../store/auditoriaStore'
+import {
+  auditoriaNuevaStore,
+  auditoriaVacia,
+  datosAuditoria,
+  BORRADOR_CALIDAD,
+} from '../../store/auditoriaStore'
 import { useAuthStore } from '../../store/authStore'
+import { useBorrador } from '../../hooks/useBorrador'
+import { borrarBorrador } from '../../lib/borrador'
 import {
   calcularNotaLocal,
   calcularNotaTotal,
@@ -18,6 +26,7 @@ import type {
 import SeccionLocal from '../../components/auditoria/SeccionLocal'
 import SeccionRevisionInterna from '../../components/auditoria/SeccionRevisionInterna'
 import PanelNotas from '../../components/auditoria/PanelNotas'
+import AvisoBorrador from '../../components/auditoria/AvisoBorrador'
 
 /*
  * Producto y Servicio están en pausa (dic-2026): las auditorías nuevas solo
@@ -28,6 +37,9 @@ import PanelNotas from '../../components/auditoria/PanelNotas'
  * Para reactivarlos: recuperar de esta página las secciones de Producto y Servicio
  * tal como estaban antes de la pausa (`git show 761f464:src/pages/auditor/TrackingPage.tsx`)
  * y volver a mostrar sus pestañas en ConfiguracionPage.
+ *
+ * Lo que se rellena se guarda como borrador en el dispositivo (useBorrador): no se
+ * pierde al cambiar de sección, al volver de la cámara ni si el teléfono recarga la página.
  */
 
 const CONFIG_RI_DEFAULT: ConfigRI = { RI_REVISION: 2, RI_ROTULACION: 2, RI_HIGIENE: 3 }
@@ -42,7 +54,8 @@ interface Grupo { marca: AuMarca; locales: AuLocal[] }
 
 export default function TrackingPage() {
   const { cut } = useAuthStore()
-  const store   = useAuditoriaStore()
+  const store   = useStore(auditoriaNuevaStore)
+  useBorrador(auditoriaNuevaStore, 'calidad', cut, BORRADOR_CALIDAD)
 
   // Master data
   const [marcas,        setMarcas]        = useState<AuMarca[]>([])
@@ -80,7 +93,10 @@ export default function TrackingPage() {
   }, [])
 
   /* ── Reset de estado de guardado al cambiar local ──────────────────── */
+  // Solo al elegir un local: al guardar, el formulario se vacía (local_id pasa a null)
+  // y el aviso «Auditoría guardada» tiene que seguir visible.
   useEffect(() => {
+    if (!store.local_id) return
     setGuardadoOk(false)
     setErrorGuardar(null)
   }, [store.local_id])
@@ -93,8 +109,7 @@ export default function TrackingPage() {
   })()
 
   /* ── Observaciones: solo Local y los aspectos de Revisión Interna ───── */
-  // (el store es compartido con "Editar auditoría": se descarta cualquier
-  //  observación de Producto/Servicio que haya quedado de una edición anterior)
+  // (Producto y Servicio en pausa: si hubiera alguna de esas áreas, no se guarda)
   const observacionesVigentes = store.observaciones.filter(o => o.area === 'LOCAL' || esAspectoRI(o.area))
   const obsLocal: ObservacionCalculo[] = observacionesVigentes
     .filter(o => o.area === 'LOCAL')
@@ -175,6 +190,7 @@ export default function TrackingPage() {
       }
 
       store.reset()
+      borrarBorrador('calidad', cut)
       setGuardadoOk(true)
 
     } catch (err) {
@@ -183,6 +199,20 @@ export default function TrackingPage() {
     } finally {
       setGuardando(false)
     }
+  }
+
+  /* ── Descartar el borrador: fotos ya subidas incluidas ─────────────── */
+  async function descartarBorrador() {
+    // Las fotos del borrador ya están en el bucket, pero ninguna auditoría guardada las usa.
+    const paths = Object.values(auditoriaNuevaStore.getState().evidencias).flat().map(e => e.path)
+    if (paths.length > 0) {
+      const { error } = await supabase.storage.from('au-evidencias').remove(paths)
+      if (error) console.error('No se pudieron borrar las fotos del borrador', error)
+    }
+    auditoriaNuevaStore.getState().reset()
+    if (cut) borrarBorrador('calidad', cut)
+    setGuardadoOk(false)
+    setErrorGuardar(null)
   }
 
   /* ── Grupos para el selector ────────────────────────────────────────── */
@@ -226,6 +256,12 @@ export default function TrackingPage() {
           Nueva auditoría
         </h2>
         <p className="text-sm text-navy/40 mt-0.5 capitalize">{fechaLabel}</p>
+        {!auditoriaVacia(datosAuditoria(store)) && (
+          <AvisoBorrador
+            onDescartar={descartarBorrador}
+            mensaje="Se borrará todo lo que has rellenado en esta auditoría, fotos incluidas. No se puede deshacer."
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_272px] gap-6 items-start">

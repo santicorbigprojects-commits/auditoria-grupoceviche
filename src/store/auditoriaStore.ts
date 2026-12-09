@@ -1,4 +1,5 @@
-import { create } from 'zustand'
+import { createContext, useContext } from 'react'
+import { createStore, useStore, type StoreApi } from 'zustand'
 import type { Area, Severidad, ExtremaModo, AspectoRI, AreaEvidencia } from '../types'
 
 export interface EvidenciaDraft {
@@ -100,13 +101,6 @@ const LOCAL_INICIAL: LocalDraft = {
   limp_cocina:      false,
 }
 
-const EVIDENCIAS_INICIAL: Record<AreaEvidencia, EvidenciaDraft[]> = {
-  PRODUCTO:         [],
-  SERVICIO:         [],
-  LOCAL:            [],
-  REVISION_INTERNA: [],
-}
-
 const RI_CONFORME_INICIAL: Record<AspectoRI, boolean> = {
   RI_REVISION:   false,
   RI_ROTULACION: false,
@@ -119,7 +113,8 @@ const RI_COMENTARIO_INICIAL: Record<AspectoRI, string> = {
   RI_HIGIENE:    '',
 }
 
-interface AuditoriaState {
+/** Los datos del formulario: lo que se guarda en el borrador del dispositivo. */
+export interface AuditoriaDatos {
   local_id:             string | null
   fecha:                string
   mesero_nombre:        string
@@ -133,7 +128,9 @@ interface AuditoriaState {
   evidencias:           Record<AreaEvidencia, EvidenciaDraft[]>
   riConforme:           Record<AspectoRI, boolean>
   riComentario:         Record<AspectoRI, string>
+}
 
+interface AuditoriaAcciones {
   setLocalId:        (id: string) => void
   setFecha:          (fecha: string) => void
   setMeseroNombre:   (nombre: string) => void
@@ -168,117 +165,173 @@ interface AuditoriaState {
   }) => void
 }
 
+export type AuditoriaState = AuditoriaDatos & AuditoriaAcciones
+
 const hoy = () => new Date().toISOString().slice(0, 10)
 
-export const useAuditoriaStore = create<AuditoriaState>()((set) => ({
-  local_id:             null,
-  fecha:                hoy(),
-  mesero_nombre:        '',
-  productoItems:        [],
-  servicio:             { ...SERVICIO_INICIAL },
-  localChecklist:       { ...LOCAL_INICIAL },
-  observaciones:        [],
-  oportunidad_producto: '',
-  oportunidad_servicio: '',
-  oportunidad_local:    '',
-  evidencias:           { ...EVIDENCIAS_INICIAL, PRODUCTO: [], SERVICIO: [], LOCAL: [], REVISION_INTERNA: [] },
-  riConforme:           { ...RI_CONFORME_INICIAL },
-  riComentario:         { ...RI_COMENTARIO_INICIAL },
+/** Formulario vacío, con la fecha de hoy. */
+export function auditoriaInicial(): AuditoriaDatos {
+  return {
+    local_id:             null,
+    fecha:                hoy(),
+    mesero_nombre:        '',
+    productoItems:        [],
+    servicio:             { ...SERVICIO_INICIAL },
+    localChecklist:       { ...LOCAL_INICIAL },
+    observaciones:        [],
+    oportunidad_producto: '',
+    oportunidad_servicio: '',
+    oportunidad_local:    '',
+    evidencias:           { PRODUCTO: [], SERVICIO: [], LOCAL: [], REVISION_INTERNA: [] },
+    riConforme:           { ...RI_CONFORME_INICIAL },
+    riComentario:         { ...RI_COMENTARIO_INICIAL },
+  }
+}
 
-  setLocalId:      (id)     => set({ local_id: id }),
-  setFecha:        (fecha)  => set({ fecha }),
-  setMeseroNombre: (nombre) => set({ mesero_nombre: nombre }),
-  setProductoItems:(items)  => set({ productoItems: items }),
+/** Solo los datos (sin las funciones) para guardarlos en el borrador. */
+export function datosAuditoria(s: AuditoriaDatos): AuditoriaDatos {
+  return {
+    local_id:             s.local_id,
+    fecha:                s.fecha,
+    mesero_nombre:        s.mesero_nombre,
+    productoItems:        s.productoItems,
+    servicio:             s.servicio,
+    localChecklist:       s.localChecklist,
+    observaciones:        s.observaciones,
+    oportunidad_producto: s.oportunidad_producto,
+    oportunidad_servicio: s.oportunidad_servicio,
+    oportunidad_local:    s.oportunidad_local,
+    evidencias:           s.evidencias,
+    riConforme:           s.riConforme,
+    riComentario:         s.riComentario,
+  }
+}
 
-  toggleCheck: (plato_id, ingrediente_nombre, slot_nombre) =>
-    set((s) => ({
-      productoItems: s.productoItems.map((i) =>
-        i.plato_id === plato_id &&
-        i.ingrediente_nombre === ingrediente_nombre &&
-        i.slot_nombre === slot_nombre
-          ? { ...i, contiene: !i.contiene }
-          : i,
-      ),
-    })),
+/** Sin empezar: nada rellenado (la fecha no cuenta). */
+export function auditoriaVacia(d: AuditoriaDatos): boolean {
+  return !d.local_id
+    && !d.mesero_nombre
+    && d.productoItems.length === 0
+    && (Object.keys(SERVICIO_INICIAL) as (keyof ServicioDraft)[]).every(k => d.servicio[k] === SERVICIO_INICIAL[k])
+    && Object.values(d.localChecklist).every(v => !v)
+    && d.observaciones.length === 0
+    && !d.oportunidad_producto && !d.oportunidad_servicio && !d.oportunidad_local
+    && Object.values(d.evidencias).every(l => l.length === 0)
+    && Object.values(d.riConforme).every(v => !v)
+    && Object.values(d.riComentario).every(v => !v)
+}
 
-  setServicio: (patch) =>
-    set((s) => ({ servicio: { ...s.servicio, ...patch } })),
+/** Para useBorrador. */
+export const BORRADOR_CALIDAD = {
+  datos:     datosAuditoria,
+  estaVacio: auditoriaVacia,
+  vacio:     auditoriaInicial,
+}
 
-  setLocalChecklist: (patch) =>
-    set((s) => ({ localChecklist: { ...s.localChecklist, ...patch } })),
+/** Store de una auditoría de calidad: uno para la nueva y otro por cada edición. */
+export function crearAuditoriaStore(): StoreApi<AuditoriaState> {
+  return createStore<AuditoriaState>()((set) => ({
+    ...auditoriaInicial(),
 
-  addObservacion: (obs) =>
-    set((s) => ({
-      observaciones: [...s.observaciones, { ...obs, id: crypto.randomUUID() }],
-    })),
+    setLocalId:      (id)     => set({ local_id: id }),
+    setFecha:        (fecha)  => set({ fecha }),
+    setMeseroNombre: (nombre) => set({ mesero_nombre: nombre }),
+    setProductoItems:(items)  => set({ productoItems: items }),
 
-  updateObservacion: (id, patch) =>
-    set((s) => ({
-      observaciones: s.observaciones.map((o) =>
-        o.id === id ? { ...o, ...patch } : o,
-      ),
-    })),
-
-  removeObservacion: (id) =>
-    set((s) => ({
-      observaciones: s.observaciones.filter((o) => o.id !== id),
-    })),
-
-  setOportunidad: (area, texto) =>
-    set(area === 'PRODUCTO'
-      ? { oportunidad_producto: texto }
-      : area === 'SERVICIO'
-      ? { oportunidad_servicio: texto }
-      : { oportunidad_local: texto }),
-
-  addEvidencia: (area, ev) =>
-    set((s) => ({
-      evidencias: {
-        ...s.evidencias,
-        [area]: [...s.evidencias[area], ev],
-      },
-    })),
-
-  removeEvidencia: (area, path) =>
-    set((s) => ({
-      evidencias: {
-        ...s.evidencias,
-        [area]: s.evidencias[area].filter((e) => e.path !== path),
-      },
-    })),
-
-  setEvidenciaEtiqueta: (area, path, etiqueta) =>
-    set((s) => ({
-      evidencias: {
-        ...s.evidencias,
-        [area]: s.evidencias[area].map((e) =>
-          e.path === path ? { ...e, etiqueta } : e
+    toggleCheck: (plato_id, ingrediente_nombre, slot_nombre) =>
+      set((s) => ({
+        productoItems: s.productoItems.map((i) =>
+          i.plato_id === plato_id &&
+          i.ingrediente_nombre === ingrediente_nombre &&
+          i.slot_nombre === slot_nombre
+            ? { ...i, contiene: !i.contiene }
+            : i,
         ),
-      },
-    })),
+      })),
 
-  setRiConforme: (aspecto, val) =>
-    set((s) => ({ riConforme: { ...s.riConforme, [aspecto]: val } })),
+    setServicio: (patch) =>
+      set((s) => ({ servicio: { ...s.servicio, ...patch } })),
 
-  setRiComentario: (aspecto, texto) =>
-    set((s) => ({ riComentario: { ...s.riComentario, [aspecto]: texto } })),
+    setLocalChecklist: (patch) =>
+      set((s) => ({ localChecklist: { ...s.localChecklist, ...patch } })),
 
-  reset: () =>
-    set({
-      local_id:             null,
-      fecha:                hoy(),
-      mesero_nombre:        '',
-      productoItems:        [],
-      servicio:             { ...SERVICIO_INICIAL },
-      localChecklist:       { ...LOCAL_INICIAL },
-      observaciones:        [],
-      oportunidad_producto: '',
-      oportunidad_servicio: '',
-      oportunidad_local:    '',
-      evidencias:           { PRODUCTO: [], SERVICIO: [], LOCAL: [], REVISION_INTERNA: [] },
-      riConforme:           { ...RI_CONFORME_INICIAL },
-      riComentario:         { ...RI_COMENTARIO_INICIAL },
-    }),
+    addObservacion: (obs) =>
+      set((s) => ({
+        observaciones: [...s.observaciones, { ...obs, id: crypto.randomUUID() }],
+      })),
 
-  loadFromDB: (data) => set(data),
-}))
+    updateObservacion: (id, patch) =>
+      set((s) => ({
+        observaciones: s.observaciones.map((o) =>
+          o.id === id ? { ...o, ...patch } : o,
+        ),
+      })),
+
+    removeObservacion: (id) =>
+      set((s) => ({
+        observaciones: s.observaciones.filter((o) => o.id !== id),
+      })),
+
+    setOportunidad: (area, texto) =>
+      set(area === 'PRODUCTO'
+        ? { oportunidad_producto: texto }
+        : area === 'SERVICIO'
+        ? { oportunidad_servicio: texto }
+        : { oportunidad_local: texto }),
+
+    addEvidencia: (area, ev) =>
+      set((s) => ({
+        evidencias: {
+          ...s.evidencias,
+          [area]: [...s.evidencias[area], ev],
+        },
+      })),
+
+    removeEvidencia: (area, path) =>
+      set((s) => ({
+        evidencias: {
+          ...s.evidencias,
+          [area]: s.evidencias[area].filter((e) => e.path !== path),
+        },
+      })),
+
+    setEvidenciaEtiqueta: (area, path, etiqueta) =>
+      set((s) => ({
+        evidencias: {
+          ...s.evidencias,
+          [area]: s.evidencias[area].map((e) =>
+            e.path === path ? { ...e, etiqueta } : e
+          ),
+        },
+      })),
+
+    setRiConforme: (aspecto, val) =>
+      set((s) => ({ riConforme: { ...s.riConforme, [aspecto]: val } })),
+
+    setRiComentario: (aspecto, texto) =>
+      set((s) => ({ riComentario: { ...s.riComentario, [aspecto]: texto } })),
+
+    reset: () => set(auditoriaInicial()),
+
+    loadFromDB: (data) => set(data),
+  }))
+}
+
+/**
+ * Store de "Nueva auditoría" (calidad). Vive mientras la app esté abierta y se guarda
+ * como borrador en el dispositivo (ver useBorrador en TrackingPage).
+ */
+export const auditoriaNuevaStore = crearAuditoriaStore()
+
+const AuditoriaStoreContext = createContext<StoreApi<AuditoriaState>>(auditoriaNuevaStore)
+
+/**
+ * "Editar auditoría" envuelve sus secciones con su propio store, para que editar una
+ * auditoría guardada no toque el borrador de la nueva. Sin Provider, se usa el de la nueva.
+ */
+export const AuditoriaStoreProvider = AuditoriaStoreContext.Provider
+
+/** Estado de la auditoría que se está rellenando: la nueva o, dentro de un Provider, la que se edita. */
+export function useAuditoriaStore(): AuditoriaState {
+  return useStore(useContext(AuditoriaStoreContext))
+}

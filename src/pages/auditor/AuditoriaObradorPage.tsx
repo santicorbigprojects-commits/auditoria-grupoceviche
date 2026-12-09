@@ -1,12 +1,18 @@
 import { useState, useEffect } from 'react'
+import { useStore } from 'zustand'
 import { supabase } from '../../lib/supabase'
 import { useAuthStore } from '../../store/authStore'
 import {
-  useObradorStore,
+  crearObradorStore,
+  obradorNuevaStore,
+  BORRADOR_OBRADOR,
   type ObservacionObradorDraft,
   type EvidenciaObradorDraft,
   type RespuestaObradorDraft,
 } from '../../store/obradorStore'
+import { useBorrador } from '../../hooks/useBorrador'
+import { borrarBorrador } from '../../lib/borrador'
+import AvisoBorrador from '../../components/auditoria/AvisoBorrador'
 import {
   calcularDesgloseObrador,
   type ConfigSeveridadObrador,
@@ -61,8 +67,12 @@ interface Props {
 
 export default function AuditoriaObradorPage({ auditoriaId, obradorNombre, onBack }: Props) {
   const { cut } = useAuthStore()
-  const store   = useObradorStore()
   const modoEdicion = !!auditoriaId
+  // La auditoría nueva usa su store fijo, que se guarda como borrador en el dispositivo.
+  // Cada edición usa uno propio que no se guarda, para no pisar ese borrador.
+  const [storeApi] = useState(() => modoEdicion ? crearObradorStore() : obradorNuevaStore)
+  const store = useStore(storeApi)
+  useBorrador(storeApi, 'obrador', modoEdicion ? null : cut, BORRADOR_OBRADOR)
 
   const [obradores,      setObradores]      = useState<AuObrador[]>([])
   const [aspectos,       setAspectos]       = useState<AuConfigObradorAspecto[]>([])
@@ -242,7 +252,10 @@ export default function AuditoriaObradorPage({ auditoriaId, obradorNombre, onBac
         if (eE) throw eE
       }
 
-      if (!modoEdicion) store.reset()
+      if (!modoEdicion) {
+        store.reset()
+        borrarBorrador('obrador', cut)
+      }
       setGuardadoOk(true)
     } catch (err) {
       console.error(err)
@@ -250,6 +263,20 @@ export default function AuditoriaObradorPage({ auditoriaId, obradorNombre, onBac
     } finally {
       setGuardando(false)
     }
+  }
+
+  /* ── Descartar el borrador de la auditoría nueva, fotos incluidas ─────── */
+  async function descartarBorrador() {
+    // Las fotos del borrador ya están en el bucket, pero ninguna auditoría guardada las usa.
+    const paths = storeApi.getState().evidencias.map(e => e.path)
+    if (paths.length > 0) {
+      const { error } = await supabase.storage.from('au-evidencias').remove(paths)
+      if (error) console.error('No se pudieron borrar las fotos del borrador', error)
+    }
+    storeApi.getState().reset()
+    if (cut) borrarBorrador('obrador', cut)
+    setGuardadoOk(false)
+    setErrorGuardar(null)
   }
 
   /* ── Render ─────────────────────────────────────────────────────────── */
@@ -287,6 +314,12 @@ export default function AuditoriaObradorPage({ auditoriaId, obradorNombre, onBac
           {modoEdicion ? 'Editar auditoría de obrador' : 'Auditoría de Obrador'}
         </h2>
         <p className="text-sm text-navy/40 mt-0.5 capitalize">{fechaLabel}</p>
+        {!modoEdicion && !BORRADOR_OBRADOR.estaVacio(store) && (
+          <AvisoBorrador
+            onDescartar={descartarBorrador}
+            mensaje="Se borrará todo lo que has rellenado en esta auditoría, fotos incluidas. No se puede deshacer."
+          />
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-[1fr_300px] gap-6 items-start">

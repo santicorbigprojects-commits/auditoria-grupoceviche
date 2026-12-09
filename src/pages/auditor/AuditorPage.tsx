@@ -1,5 +1,6 @@
-import { useState } from 'react'
 import SidebarLayout, { type NavItem } from '../../components/ui/SidebarLayout'
+import { useAuthStore } from '../../store/authStore'
+import { useEstadoRecordado } from '../../hooks/useEstadoRecordado'
 import ResultadoGeneralPage  from '../ResultadoGeneralPage'
 import NuevaAuditoriaPage    from './NuevaAuditoriaPage'
 import CalendarioPage        from './CalendarioPage'
@@ -11,8 +12,14 @@ import AccionesMejoraPage    from '../AccionesMejoraPage'
 
 type Tab = 'resultado' | 'tracking' | 'historial' | 'seguridad' | 'obrador' | 'acciones' | 'calendario' | 'config'
 
+const TABS: Tab[] = ['resultado', 'tracking', 'historial', 'seguridad', 'obrador', 'acciones', 'calendario', 'config']
+const esTab = (valor: string) => (TABS as string[]).includes(valor)
+
 export default function AuditorPage() {
-  const [tab, setTab] = useState<Tab>('resultado')
+  // La sección se recuerda en esta pestaña del navegador: si el teléfono recarga la
+  // página (por ejemplo, al volver de la cámara), se vuelve a la misma.
+  const cut = useAuthStore(s => s.cut)
+  const [tab, setTab] = useEstadoRecordado<Tab>(`au-auditor-tab:${cut ?? ''}`, 'resultado', esTab)
 
   const navItems: NavItem[] = [
     {

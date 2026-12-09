@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
+import { useStore } from 'zustand'
 import { supabase } from '../../lib/supabase'
 import { useAuthStore } from '../../store/authStore'
 import {
-  useAuditoriaStore,
+  crearAuditoriaStore,
+  AuditoriaStoreProvider,
   type ProductoItemDraft,
   type ServicioDraft,
   type LocalDraft,
@@ -381,7 +383,10 @@ interface EditarProps {
 }
 
 function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
-  const store = useAuditoriaStore()
+  // Store propio de esta edición: no toca el borrador de la nueva auditoría
+  // y se descarta al salir. Las secciones lo leen por AuditoriaStoreProvider.
+  const [storeApi] = useState(crearAuditoriaStore)
+  const store = useStore(storeApi)
   // Auditorías nuevas (Producto y Servicio en pausa) se editan solo con Local;
   // las anteriores conservan el modelo de tres áreas.
   const soloLocal = esSoloLocal(auditoria)
@@ -882,6 +887,7 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
   }
 
   return (
+    <AuditoriaStoreProvider value={storeApi}>
     <div className="p-6 max-w-5xl mx-auto">
       {/* Volver */}
       <button
@@ -985,5 +991,6 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
         </div>
       </div>
     </div>
+    </AuditoriaStoreProvider>
   )
 }

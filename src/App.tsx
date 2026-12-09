@@ -14,8 +14,12 @@ export default function App() {
       if (event === 'SIGNED_OUT') {
         useAuthStore.setState({ cut: null, nombre: null, rol: null, cargando: false })
       }
+      // Supabase avisa SIGNED_IN cada vez que la página vuelve a verse (al volver de otra
+      // pestaña, de la cámara o de WhatsApp) y TOKEN_REFRESHED cada hora. Si aquí saliera
+      // la pantalla de carga, se desmontaría la app entera y se perdería lo que se estaba
+      // rellenando (por ejemplo, una nueva auditoría a medias).
       if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
-        useAuthStore.getState().cargarSesion()
+        useAuthStore.getState().refrescarSesion()
       }
     })
 

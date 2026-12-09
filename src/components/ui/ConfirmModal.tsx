@@ -5,9 +5,16 @@ interface Props {
   error?:      string | null
   onConfirm:   () => void
   onCancel:    () => void
+  /** Texto del botón de confirmar (por defecto «Eliminar»). */
+  textoConfirmar?:   string
+  /** Texto del botón mientras se confirma (por defecto «Eliminando…»). */
+  textoConfirmando?: string
 }
 
-export default function ConfirmModal({ titulo, mensaje, confirmando, error, onConfirm, onCancel }: Props) {
+export default function ConfirmModal({
+  titulo, mensaje, confirmando, error, onConfirm, onCancel,
+  textoConfirmar = 'Eliminar', textoConfirmando = 'Eliminando…',
+}: Props) {
   return (
     <div
       className="fixed inset-0 z-[70] bg-black/60 flex items-center justify-center p-4"
@@ -40,7 +47,7 @@ export default function ConfirmModal({ titulo, mensaje, confirmando, error, onCo
             className="px-4 py-2 rounded-xl text-sm font-semibold text-white bg-terranova
                        hover:bg-terranova/90 transition disabled:opacity-50"
           >
-            {confirmando ? 'Eliminando…' : 'Eliminar'}
+            {confirmando ? textoConfirmando : textoConfirmar}
           </button>
         </div>
       </div>
