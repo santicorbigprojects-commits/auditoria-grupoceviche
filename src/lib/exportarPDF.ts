@@ -640,7 +640,7 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
     ]),
     { label: 'Local', texto: l.toFixed(2), val: l, max: maxLocal(soloLocal),
       detalle: detalleArea('LOCAL', calcularNotaLocal(localData ?? {}, [], configSev, maxLocal(soloLocal))) },
-    { label: 'Rev. Interna', texto: dri > 0 ? `-${dri.toFixed(2)}` : '0.00', val: dri, max: null, marron: true,
+    { label: 'Descuento', texto: dri > 0 ? `-${dri.toFixed(2)}` : '0.00', val: dri, max: null, marron: true,
       detalle: riConDescuento.length > 0
         ? riConDescuento.map(d => `${ASPECTO_CORTO[d.aspecto]} -${d.descuento.toFixed(2)}`)
         : ['Sin descuento'] },
@@ -649,8 +649,9 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
         ? `${l.toFixed(2)} - ${dri.toFixed(2)}`
         : `${(p + s + l).toFixed(2)} - ${dri.toFixed(2)}`] },
   ]
-  // Hasta 5 tarjetas (modelo anterior); en solo Local se usan 3 con el mismo ancho
-  const cols = 5
+  // Solo Local: Local · Descuento · Total con el ancho de siempre (4 columnas).
+  // Modelo anterior: 5 tarjetas.
+  const cols = soloLocal ? 4 : 5
   const gap = 3
   const cardW = (CONTENT_W - (cols - 1) * gap) / cols
   const maxLineas = Math.max(...notas.map(n => n.detalle.length))
