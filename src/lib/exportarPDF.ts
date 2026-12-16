@@ -438,7 +438,9 @@ export async function exportarAuditoriaPDF(auditoria: AuAuditoria, localNombre: 
   const doc = new JsPDF({ unit: 'mm', format: 'a4' })
   const cursor: Cursor = { y: 0 }
 
-  drawCabecera(doc, cursor, auditoria, localNombre, auditorNombre)
+  drawCabecera(doc, cursor, auditoria, localNombre, auditorNombre, {
+    items, servicio, localData, obs, configSev, descuentoRIPorAspecto,
+  })
 
   // Producto y Servicio en pausa: solo aparecen en auditorías anteriores
   if (!esSoloLocal(auditoria)) {
@@ -571,7 +573,22 @@ export async function exportarAuditoriaPDF(auditoria: AuAuditoria, localNombre: 
    Sub-bloques de dibujo
 ══════════════════════════════════════════════════════════════════════════ */
 
-function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria, localNombre: string, auditorNombre: string) {
+interface DatosTarjetas {
+  items:      AuAuditoriaProductoItem[]
+  servicio:   AuAuditoriaServicio | null
+  localData:  AuAuditoriaLocal | null
+  obs:        AuObservacion[]
+  configSev:  ConfigSeveridad
+  descuentoRIPorAspecto: { aspecto: AspectoRI; descuento: number }[]
+}
+
+const ASPECTO_CORTO: Record<AspectoRI, string> = {
+  RI_REVISION:   'Revisión',
+  RI_ROTULACION: 'Rotulación',
+  RI_HIGIENE:    'Higiene',
+}
+
+function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria, localNombre: string, auditorNombre: string, datos: DatosTarjetas) {
   const pageW = doc.internal.pageSize.getWidth()
   doc.setFillColor(...NAVY)
   doc.rect(0, 0, pageW, 30, 'F')
@@ -589,21 +606,58 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
   cursor.y = 37
 
   const soloLocal = esSoloLocal(auditoria)
-  const notas: { label: string; val: number | null; max: number; big?: boolean }[] = [
+  const { items, servicio, localData, obs, configSev, descuentoRIPorAspecto } = datos
+
+  // Desglose de cada tarjeta: de dónde sale la nota (base de los checks y descuentos)
+  function descuentoObs(area: Area): number {
+    return obs
+      .filter(o => o.area === area)
+      .reduce((sum, o) => (o.severidad === 'EXTREMA' && o.extrema_modo === 'PORCENTAJE')
+        ? sum : sum + (configSev[o.severidad] ?? 0), 0)
+  }
+  function detalleArea(area: Area, base: number): string[] {
+    const lineas = [`Base ${base.toFixed(2)}`]
+    const d = descuentoObs(area)
+    if (d > 0) lineas.push(`Observaciones -${d.toFixed(2)}`)
+    if (obs.some(o => o.area === area && o.severidad === 'EXTREMA' && o.extrema_modo === 'PORCENTAJE')) {
+      lineas.push('Reducido 50%')
+    }
+    return lineas
+  }
+
+  const p = auditoria.nota_producto ?? 0
+  const s = auditoria.nota_servicio ?? 0
+  const l = auditoria.nota_local ?? 0
+  const dri = auditoria.descuento_ri ?? 0
+  const riConDescuento = descuentoRIPorAspecto.filter(d => d.descuento > 0)
+
+  const notas: { label: string; texto: string; val: number; max: number | null; big?: boolean; marron?: boolean; detalle: string[] }[] = [
     ...(soloLocal ? [] : [
-      { label: 'Producto', val: auditoria.nota_producto, max: AREA_MAX },
-      { label: 'Servicio', val: auditoria.nota_servicio, max: AREA_MAX },
+      { label: 'Producto', texto: p.toFixed(2), val: p, max: AREA_MAX,
+        detalle: detalleArea('PRODUCTO', calcularNotaProducto(items, [], configSev)) },
+      { label: 'Servicio', texto: s.toFixed(2), val: s, max: AREA_MAX,
+        detalle: detalleArea('SERVICIO', calcularNotaServicio(servicio ?? {}, [], configSev)) },
     ]),
-    { label: 'Local',    val: auditoria.nota_local,    max: maxLocal(soloLocal) },
-    { label: 'Total',    val: auditoria.nota_total,    max: 20, big: true },
+    { label: 'Local', texto: l.toFixed(2), val: l, max: maxLocal(soloLocal),
+      detalle: detalleArea('LOCAL', calcularNotaLocal(localData ?? {}, [], configSev, maxLocal(soloLocal))) },
+    { label: 'Rev. Interna', texto: dri > 0 ? `-${dri.toFixed(2)}` : '0.00', val: dri, max: null, marron: true,
+      detalle: riConDescuento.length > 0
+        ? riConDescuento.map(d => `${ASPECTO_CORTO[d.aspecto]} -${d.descuento.toFixed(2)}`)
+        : ['Sin descuento'] },
+    { label: 'Total', texto: (auditoria.nota_total ?? 0).toFixed(2), val: auditoria.nota_total ?? 0, max: 20, big: true,
+      detalle: [soloLocal
+        ? `${l.toFixed(2)} - ${dri.toFixed(2)}`
+        : `${(p + s + l).toFixed(2)} - ${dri.toFixed(2)}`] },
   ]
-  // Se mantiene el ancho de tarjeta de 4 columnas aunque haya menos tarjetas
-  const cardW = (CONTENT_W - 3 * 4) / 4
-  const cardH = 22
+  // Hasta 5 tarjetas (modelo anterior); en solo Local se usan 3 con el mismo ancho
+  const cols = 5
+  const gap = 3
+  const cardW = (CONTENT_W - (cols - 1) * gap) / cols
+  const maxLineas = Math.max(...notas.map(n => n.detalle.length))
+  const cardH = 24 + maxLineas * 3.4
   notas.forEach((n, i) => {
-    const x = MARGIN + i * (cardW + 4)
-    const v = n.val ?? 0
-    const color = n.big ? colorNota(v, n.max) : NAVY
+    const x = MARGIN + i * (cardW + gap)
+    const color = n.big ? colorNota(n.val, n.max ?? 20) : n.marron ? MARRON : NAVY
     doc.setDrawColor(220, 220, 220)
     doc.setFillColor(248, 248, 248)
     doc.roundedRect(x, cursor.y, cardW, cardH, 2, 2, 'FD')
@@ -613,11 +667,13 @@ function drawCabecera(doc: JsPDFInstance, cursor: Cursor, auditoria: AuAuditoria
     doc.text(n.label.toUpperCase(), x + 3, cursor.y + 6)
     doc.setFontSize(n.big ? 15 : 12)
     doc.setTextColor(...color)
-    doc.text(v.toFixed(2), x + 3, cursor.y + 15.5)
+    doc.text(n.texto, x + 3, cursor.y + 15.5)
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(7)
     doc.setTextColor(...GRIS)
-    doc.text(`/ ${+n.max.toFixed(2)}`, x + 3, cursor.y + 20)
+    if (n.max !== null) doc.text(`/ ${+n.max.toFixed(2)}`, x + 3, cursor.y + 20)
+    doc.setFontSize(6.5)
+    n.detalle.forEach((linea, j) => doc.text(linea, x + 3, cursor.y + 25 + j * 3.4))
   })
   cursor.y += cardH + 8
   doc.setTextColor(...NAVY)
