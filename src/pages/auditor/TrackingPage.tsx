@@ -12,9 +12,9 @@ import { useBorrador } from '../../hooks/useBorrador'
 import { borrarBorrador } from '../../lib/borrador'
 import {
   calcularNotaLocal,
+  LOCAL_MAX_SOLO,
   calcularNotaTotal,
   calcularDescuentoRevisionInterna,
-  NOTA_MAX,
   type ObservacionCalculo,
   type ObservacionRI,
   type ConfigRI,
@@ -119,8 +119,8 @@ export default function TrackingPage() {
     .map(o => ({ aspecto: o.area as AspectoRI, severidad: o.severidad }))
 
   /* ── Notas en vivo ──────────────────────────────────────────────────── */
-  const notaL = calcularNotaLocal(store.localChecklist, obsLocal, cfgMap, NOTA_MAX)
-  const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap)
+  const notaL = calcularNotaLocal(store.localChecklist, obsLocal, cfgMap, LOCAL_MAX_SOLO)
+  const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap, true)
   const notaT = calcularNotaTotal(null, null, notaL, descuentoRI)
 
   /* ── Guardar ────────────────────────────────────────────────────────── */

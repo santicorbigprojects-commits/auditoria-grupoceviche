@@ -27,8 +27,16 @@ export function esSoloLocal(a: { nota_producto: number | null; nota_servicio: nu
 
 /** Puntos máximos de Local según el modelo de la auditoría. */
 export function maxLocal(soloLocal: boolean): number {
-  return soloLocal ? NOTA_MAX : AREA_MAX
+  return soloLocal ? LOCAL_MAX_SOLO : AREA_MAX
 }
+
+/* Calificación dic-2026 (auditorías de solo Local):
+   Local = 0.5 por cada apartado de cartelería + 1 por cada apartado de limpieza
+   (máx. 5); las observaciones de Local son referenciales, no restan.
+   Revisión Interna parte de 15 y resta el peso de cada observación, sin tope
+   por aspecto (piso 0). Total = Local + RI = máx. 20. */
+export const LOCAL_MAX_SOLO = 5
+export const RI_BASE = 15
 
 export interface ItemProducto {
   contiene: boolean
@@ -194,6 +202,11 @@ export function calcularNotaLocal(
   config: ConfigSeveridad = DEFAULT_CONFIG,
   max:    number = AREA_MAX,
 ): number {
+  if (max === LOCAL_MAX_SOLO) {
+    const cart = (['cart_actualizada', 'cart_completa'] as const).filter(k => local[k] === true).length
+    const limp = (['limp_sala', 'limp_banos', 'limp_barras', 'limp_cocina'] as const).filter(k => local[k] === true).length
+    return cart * 0.5 + limp
+  }
   const trues = LOCAL_CAMPOS.filter(k => local[k] === true).length
   const base  = (trues / 6) * max
   return aplicarDescuentosArea(base, obs, 'LOCAL', config)
@@ -231,12 +244,13 @@ export function calcularDescuentoRevisionInternaPorAspecto(
   obs:        ObservacionRI[],
   configRI:   ConfigRI,
   configSev:  ConfigSeveridad = DEFAULT_CONFIG,
+  sinTope:    boolean = false,
 ): DescuentoRIAspecto[] {
   return ASPECTOS_RI.map(aspecto => {
     const sumaAspecto = obs
       .filter(o => o.aspecto === aspecto)
       .reduce((s, o) => s + (configSev[o.severidad] ?? 0), 0)
-    const tope = configRI[aspecto] ?? Infinity
+    const tope = sinTope ? Infinity : (configRI[aspecto] ?? Infinity)
     return { aspecto, descuento: Math.min(sumaAspecto, tope) }
   })
 }
@@ -245,8 +259,9 @@ export function calcularDescuentoRevisionInterna(
   obs:        ObservacionRI[],
   configRI:   ConfigRI,
   configSev:  ConfigSeveridad = DEFAULT_CONFIG,
+  sinTope:    boolean = false,
 ): number {
-  return calcularDescuentoRevisionInternaPorAspecto(obs, configRI, configSev)
+  return calcularDescuentoRevisionInternaPorAspecto(obs, configRI, configSev, sinTope)
     .reduce((total, d) => total + d.descuento, 0)
 }
 
@@ -265,6 +280,10 @@ export function calcularNotaTotal(
   notaLocal:    number,
   descuentoRI:  number = 0,
 ): number {
+  if (notaProducto == null && notaServicio == null) {
+    const total = notaLocal + Math.max(0, RI_BASE - descuentoRI)
+    return Math.round(total * 100) / 100
+  }
   const total = Math.max(0, (notaProducto ?? 0) + (notaServicio ?? 0) + notaLocal - descuentoRI)
   return Math.round(total * 100) / 100
 }
