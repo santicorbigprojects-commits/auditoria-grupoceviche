@@ -743,7 +743,7 @@ function EditarAuditoria({ auditoria, localNombre, onBack }: EditarProps) {
   const notaP = soloLocal ? null : calcularNotaProducto(store.productoItems, obsPrincipales, cfgMap)
   const notaS = soloLocal ? null : calcularNotaServicio(store.servicio,      obsPrincipales, cfgMap)
   const notaL = calcularNotaLocal(store.localChecklist, obsPrincipales, cfgMap, maxLocal(soloLocal))
-  const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap)
+  const descuentoRI = calcularDescuentoRevisionInterna(obsRI, configRI, cfgMap, soloLocal)
   const notaT = calcularNotaTotal(notaP, notaS, notaL, descuentoRI)
 
   // En auditorías de solo Local no se guarda nada de Producto ni de Servicio.

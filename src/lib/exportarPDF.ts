@@ -432,7 +432,7 @@ export async function exportarAuditoriaPDF(auditoria: AuAuditoria, localNombre: 
     .filter(o => !esAreaPrincipal(o.area))
     .map(o => ({ aspecto: o.area as AspectoRI, severidad: o.severidad }))
 
-  const descuentoRIPorAspecto = calcularDescuentoRevisionInternaPorAspecto(obsRICalc, configRI, configSev)
+  const descuentoRIPorAspecto = calcularDescuentoRevisionInternaPorAspecto(obsRICalc, configRI, configSev, esSoloLocal(auditoria))
 
   /* ── Documento ─────────────────────────────────────────────────────── */
   const doc = new JsPDF({ unit: 'mm', format: 'a4' })

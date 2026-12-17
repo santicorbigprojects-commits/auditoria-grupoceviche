@@ -211,7 +211,7 @@ export default function DetalleAuditoria({ auditoria, localNombre, obs, onClose 
     LOCAL:    huboReduccion50PorExtrema(obsPrincipalesCalc, 'LOCAL'),
   }
 
-  const descuentoRIPorAspecto = calcularDescuentoRevisionInternaPorAspecto(obsRICalc, configRI, configSev)
+  const descuentoRIPorAspecto = calcularDescuentoRevisionInternaPorAspecto(obsRICalc, configRI, configSev, soloLocal)
 
   const aspectosRI: { key: AspectoRI; conforme: boolean | null; comentario: string | null }[] = [
     { key: 'RI_REVISION',   conforme: auditoria.ri_revision_conforme,   comentario: auditoria.ri_revision_comentario },
